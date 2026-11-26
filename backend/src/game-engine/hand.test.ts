@@ -1,9 +1,10 @@
 import { DEFAULT_MATCH_SETTINGS, MAX_PLAYERS, MAX_STARTING_STACK } from '@cg-poker/shared'
 import { expect, test } from 'vitest'
 
+import { dealHand, dealNextStreet, type DealtHand } from './hand.js'
 import {
-  createDeck, dealNextStreet, getTurnOrder, shuffleDeck, startHand,
-  type ButtonAssignment, type Card, type HandState, type SeatStack,
+  createDeck, getTurnOrder, shuffleDeck,
+  type ButtonAssignment, type Card, type SeatStack,
 } from './index.js'
 
 const deck = createDeck()
@@ -12,11 +13,11 @@ function seats(...seatIds: number[]): SeatStack[] {
   return seatIds.map((seatId) => ({ seatId, stack: 100 }))
 }
 
-function deal(players: readonly SeatStack[], button: ButtonAssignment, cards = deck): HandState {
-  return startHand({ seats: players, settings: DEFAULT_MATCH_SETTINGS, button, deck: cards })
+function deal(players: readonly SeatStack[], button: ButtonAssignment, cards = deck): DealtHand {
+  return dealHand({ seats: players, settings: DEFAULT_MATCH_SETTINGS, button, deck: cards })
 }
 
-function previous(hand: HandState): ButtonAssignment {
+function previous(hand: DealtHand): ButtonAssignment {
   return { kind: 'next-hand', previous: hand.positions }
 }
 

@@ -10,6 +10,7 @@ export interface SeatStack {
 
 export interface HandPlayer extends SeatStack {
   readonly holeCards: readonly [Card, Card]
+  readonly folded: boolean
   readonly committedThisStreet: number
   readonly committedThisHand: number
 }
@@ -17,7 +18,7 @@ export interface HandPlayer extends SeatStack {
 export type Street = 'preflop' | 'flop' | 'turn' | 'river'
 
 // The deck, burns, and hole cards belong to the server's internal hand state.
-export interface HandState {
+export interface DealtHand {
   readonly positions: HandPositions
   readonly blinds: Readonly<Pick<MatchSettings, 'smallBlind' | 'bigBlind'>>
   readonly players: readonly HandPlayer[]
@@ -51,7 +52,7 @@ function seatsWithChips(seats: readonly SeatStack[]): readonly SeatStack[] {
 }
 
 /** Deal from the top of the supplied deck, with its first card at index zero. */
-export function startHand(input: StartHandInput): HandState {
+export function dealHand(input: StartHandInput): DealtHand {
   const seats = seatsWithChips(input.seats)
   const { smallBlind, bigBlind } = MatchSettingsSchema.parse(input.settings)
   const positions = assignPositions(seats, input.button)
@@ -68,6 +69,7 @@ export function startHand(input: StartHandInput): HandState {
       seatId,
       stack: stack - posted,
       holeCards: [deck[index]!, deck[index + seats.length]!],
+      folded: false,
       committedThisStreet: posted,
       committedThisHand: posted,
     }
@@ -84,11 +86,14 @@ export function startHand(input: StartHandInput): HandState {
   }
 }
 
-/** List the players with chips in clockwise betting order for this street. */
-export function getTurnOrder(hand: HandState): readonly number[] {
-  const anchor = hand.street === 'preflop' ? hand.positions.bigBlindSeatId : hand.positions.buttonSeatId
-  const eligible = hand.players.filter((player) => player.stack > 0)
-  return clockwiseAfter(eligible, anchor).map((player) => player.seatId)
+function openingSeat(hand: DealtHand): number {
+  return hand.street === 'preflop' ? hand.positions.bigBlindSeatId : hand.positions.buttonSeatId
+}
+
+/** List the live players with chips clockwise from the given seat or the street's opening position. */
+export function getTurnOrder(hand: DealtHand, afterSeatId = openingSeat(hand)): readonly number[] {
+  const eligible = hand.players.filter((player) => !player.folded && player.stack > 0)
+  return clockwiseAfter(eligible, afterSeatId).map((player) => player.seatId)
 }
 
 const nextDeal = {
@@ -98,7 +103,7 @@ const nextDeal = {
 } as const
 
 /** The betting engine calls this once the current round is closed. */
-export function dealNextStreet(hand: HandState): HandState {
+export function dealNextStreet(hand: DealtHand): DealtHand {
   if (hand.street === 'river') throw new RangeError('The river is the final street.')
 
   const { street, count } = nextDeal[hand.street]
