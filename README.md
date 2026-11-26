@@ -1,6 +1,6 @@
 # CG Poker
 
-CG Poker is a planned no-limit Texas Hold’em game for 2–8 friends. Everyone plays in their own browser on a phone, tablet, or computer. Sit around the same table or open the same room link while on a call. The game deals the cards, keeps track of the bets, and pays out the pots.
+CG Poker is a no-limit Texas Hold’em game for 2–8 friends. Everyone plays in their own browser on a phone, tablet, or computer. Sit around the same table or open the same room link while on a call. The game deals the cards, keeps track of the bets, and pays out the pots.
 
 All chips are virtual and have no cash value. There are no deposits, purchases, cash-outs, or cash prizes.
 
@@ -22,11 +22,9 @@ If you lose your connection, reopen the room in the same browser within 60 secon
 
 Use the room link or code and choose **Watch**. You can follow the live board, chip stacks, bets, pots, and results. You see players’ private cards only when the game reveals them to the whole table. Once play starts, new guests can watch, and a reconnecting player can return to their reserved seat during the reconnect window.
 
-## Planned release
+## First release
 
-The first release covers human players, live spectating, and an entire match from the first deal to a winner. Bots, taking over a bot’s seat, and joining an in-progress match as a new player are ideas for later.
-
-You can create an invite room and play or watch a match from the first deal to the final result. See [PLAN.md](PLAN.md) for the architecture and build sequence.
+Bots, taking over a bot’s seat, and joining an in-progress match as a new player are ideas for later. See [PLAN.md](PLAN.md) for the architecture and release checklist.
 
 ## Local development
 
@@ -55,4 +53,12 @@ npx playwright install chromium
 npm run test:e2e
 ```
 
-Playwright starts both modes and checks the homepage, health endpoint, WebSocket connection, and a three-browser flow from lobby to match result. It needs ports 3000, 3001, and 5173 free.
+Playwright starts both modes and checks the health endpoint, WebSocket upgrade, a two-player match, a three-way all-in with a side pot, and an eight-seat table with a ninth guest watching. The browser cases also check keyboard play, card labels, payouts, and mobile and desktop layouts. The runner needs Chromium and free localhost ports 3000, 3001, and 5173.
+
+To smoke-test the production build behind a local HTTPS proxy, run the following command with OpenSSL installed and ports 3001 and 3443 free. The test generates a temporary self-signed certificate for the loopback proxy. It verifies that the app upgrades to `wss:` and that independent browsers can open a direct HTTPS invite.
+
+```sh
+POKER_TEST_HTTPS=1 npm run test:e2e
+```
+
+For a physical second-device check, run `HOST=0.0.0.0 npm start` after building. On the same network, open `http://<host-LAN-IP>:3000` on the host browser and create a room. Open the copied invite on a phone or tablet, join or watch, and check that a deal and payout appear on both devices.

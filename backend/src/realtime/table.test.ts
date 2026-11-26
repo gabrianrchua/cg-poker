@@ -5,12 +5,13 @@ import { Duplex } from 'node:stream'
 
 import {
   LobbyAcknowledgementSchema, RoomUpdateSchema,
-  type ClientToServerEvents, type LobbyCommandInput, type RoomSnapshot, type ServerToClientEvents,
+  type BettingAction, type ClientToServerEvents, type LobbyCommandInput, type MatchSettings,
+  type RoomSnapshot, type ServerToClientEvents,
 } from '@cg-poker/shared'
 import { Server } from 'socket.io'
 import { expect, test } from 'vitest'
 
-import { createDeck } from '../game-engine/index.js'
+import { createDeck, type Card } from '../game-engine/index.js'
 import { registerLobby } from './lobby.js'
 
 // Use the real Socket.IO HTTP polling handler and serialized packets without opening a port.
@@ -111,10 +112,10 @@ function turnTarget(room: ReturnType<typeof playing>) {
   return { code: room.code, handId: room.table.handId, turnId: room.table.turn.turnId }
 }
 
-function wireServer() {
+function wireServer(dealDeck = createDeck) {
   const http = createServer()
   const io = new Server<ClientToServerEvents, ServerToClientEvents>(http, { serveClient: false, transports: ['polling'] })
-  registerLobby(io, createDeck)
+  registerLobby(io, dealDeck)
   return {
     http,
     async close() {
@@ -125,17 +126,38 @@ function wireServer() {
   }
 }
 
-async function deal(players: readonly Client[], watcher: Client) {
+async function seatRoom(players: readonly Client[], watcher: Client) {
   const [host, ...guests] = players
   expect((await host!.command({ type: 'room.create' })).ok).toBe(true)
   const { code } = host!.view()
   for (const player of guests) expect((await player.command({ type: 'room.enter', code, role: 'player' })).ok).toBe(true)
   expect((await watcher.command({ type: 'room.enter', code, role: 'spectator' })).ok).toBe(true)
+  return code
+}
+
+async function startRoom(players: readonly Client[], watcher: Client, code: string, settings?: MatchSettings) {
+  const [host, ...guests] = players
   await host!.poll()
+  if (settings) {
+    expect(await host!.command({ type: 'room.settings', code, lobbyVersion: host!.view().lobbyVersion, settings }))
+      .toMatchObject({ ok: true })
+  }
   const target = { code, lobbyVersion: host!.view().lobbyVersion }
   for (const player of players) expect((await player.command({ type: 'room.ready', ...target, ready: true })).ok).toBe(true)
   expect((await host!.command({ type: 'room.start', ...target })).ok).toBe(true)
   for (const client of [...guests, watcher]) await client.poll()
+}
+
+async function deal(players: readonly Client[], watcher: Client, settings?: MatchSettings) {
+  const code = await seatRoom(players, watcher)
+  await startRoom(players, watcher, code, settings)
+}
+
+async function act(players: readonly Client[], watcher: Client, action: BettingAction) {
+  const current = playing(watcher)
+  const actor = players[current.table.turn.seatId]!
+  expect(await actor.command({ type: 'table.act', ...turnTarget(current), action })).toMatchObject({ ok: true })
+  await watcher.poll()
 }
 
 test('Socket.IO delivers only the owner’s cards and legal options until a contested reveal, including on reconnect', async () => {
@@ -270,6 +292,114 @@ test('Socket.IO hides the cards of an uncontested winner from current and late s
     expect((await late.command({ type: 'room.enter', code, role: 'spectator' })).ok).toBe(true)
     if (result.stage !== 'between-hands') throw new Error('Expected a settled hand.')
     expect(late.view()).toMatchObject({ stage: 'between-hands', self: { role: 'spectator' }, table: result.table })
+  } finally {
+    await server.close()
+  }
+})
+
+async function tableGuests(server: HttpServer, count: number) {
+  const players = await Promise.all(Array.from({ length: count }, () => connect(server)))
+  const watcher = await connect(server)
+  await Promise.all(players.map((player, seatId) => bootstrap(player, `Player ${seatId}`)))
+  await bootstrap(watcher, 'Watcher')
+  return { players, watcher }
+}
+
+test('two players finish a match by elimination and the watcher sees the same result', async () => {
+  const openingCards: readonly Card[] = [
+    { rank: 14, suit: 'clubs' }, { rank: 13, suit: 'hearts' },
+    { rank: 14, suit: 'diamonds' }, { rank: 13, suit: 'spades' },
+    { rank: 4, suit: 'clubs' }, { rank: 2, suit: 'clubs' },
+    { rank: 5, suit: 'diamonds' }, { rank: 7, suit: 'hearts' },
+    { rank: 6, suit: 'clubs' }, { rank: 9, suit: 'spades' },
+    { rank: 8, suit: 'clubs' }, { rank: 11, suit: 'clubs' },
+  ]
+  const server = wireServer(() => [
+    ...openingCards,
+    ...createDeck().filter((card) => !openingCards.some(({ rank, suit }) => card.rank === rank && card.suit === suit)),
+  ])
+  try {
+    const { players, watcher } = await tableGuests(server.http, 2)
+    await deal(players, watcher, { startingStack: 2, smallBlind: 1, bigBlind: 2 })
+    const { bigBlindSeatId: winner, smallBlindSeatId: loser } = playing(watcher).table.positions
+    await act(players, watcher, { kind: 'call' })
+    const result = watcher.view()
+    if (result.stage !== 'finished') throw new Error('Expected a finished match.')
+    expect(result).toMatchObject({
+      stage: 'finished',
+      outcome: { kind: 'winner', seatId: winner },
+      match: { totalChips: 4, retiredChips: 0, exits: [{ seatId: loser, reason: 'busted' }] },
+      table: { result: { kind: 'showdown' }, pots: [{ chips: 4, awards: [{ seatId: winner, chips: 4 }] }] },
+    })
+    await players[winner]!.poll()
+    expect(players[winner]!.view()).toMatchObject({ table: result.table, self: { role: 'player' } })
+    expect(players[loser]!.view()).toEqual(result)
+  } finally {
+    await server.close()
+  }
+})
+
+test('a three-way all-in pays the side pot only to eligible seats and returns the excess', async () => {
+  const server = wireServer()
+  try {
+    const { players, watcher } = await tableGuests(server.http, 3)
+    await deal(players, watcher)
+    const initial = playing(watcher)
+    const { smallBlindSeatId: short, bigBlindSeatId: deep } = initial.table.positions
+    await act(players, watcher, { kind: 'fold' })
+    await act(players, watcher, { kind: 'fold' })
+    expect(await players[short]!.command({ type: 'table.deal-next', code: initial.code, handId: initial.table.handId }))
+      .toMatchObject({ ok: true })
+    await watcher.poll()
+    expect(playing(watcher).table.turn.seatId).toBe(short)
+    for (let turn = 0; turn < players.length; turn++) await act(players, watcher, { kind: 'all-in' })
+    const result = watcher.view()
+    if (result.stage !== 'between-hands' && result.stage !== 'finished') throw new Error('Expected a settled hand.')
+    const [main, side] = result.table.pots
+    expect(result.table.pots).toHaveLength(2)
+    expect(main).toMatchObject({ chips: 2985, eligibleSeatIds: expect.arrayContaining([0, 1, 2]) })
+    expect(side).toMatchObject({ chips: 10, eligibleSeatIds: expect.not.arrayContaining([short]) })
+    expect(side?.eligibleSeatIds).toHaveLength(2)
+    for (const pot of result.table.pots) {
+      expect(pot.awards.map(({ seatId }) => seatId).every((seatId) => pot.eligibleSeatIds.includes(seatId))).toBe(true)
+      expect(pot.awards.reduce((sum, { chips }) => sum + chips, 0)).toBe(pot.chips)
+    }
+    expect(result.table.refund).toEqual({ seatId: deep, chips: 5 })
+    expect(result.table.board).toHaveLength(5)
+    expect(result.table.players.reduce((sum, { stack }) => sum + stack, 0)).toBe(3000)
+    for (const player of players) {
+      if (player.view().revision < result.revision) await player.poll()
+      expect(player.view()).toMatchObject({ table: result.table })
+    }
+  } finally {
+    await server.close()
+  }
+})
+
+test('an eight-seat table deals sixteen distinct private cards and keeps the ninth guest watching', async () => {
+  const server = wireServer()
+  try {
+    const { players, watcher } = await tableGuests(server.http, 8)
+    const code = await seatRoom(players, watcher)
+    expect(await watcher.command({ type: 'room.inspect', code }))
+      .toMatchObject({ ok: true, result: { entry: { playerCount: 8, stage: 'waiting' } } })
+    expect(await watcher.command({ type: 'room.enter', code, role: 'player' })).toMatchObject({ ok: false, code: 'room-full' })
+    await startRoom(players, watcher, code)
+    const initial = playing(watcher)
+    expect(initial.self).toEqual({ role: 'spectator' })
+    expect(initial.table.players).toHaveLength(8)
+    const cards = new Set<string>()
+    for (const [seatId, player] of players.entries()) {
+      const { self, table } = playing(player)
+      expect(table).toEqual(initial.table)
+      if (self.role !== 'player') throw new Error('Expected a seated player.')
+      expect(self.seatId).toBe(seatId)
+      expect(self.legalActions.length > 0).toBe(seatId === table.turn.seatId)
+      for (const card of self.holeCards) cards.add(`${card.rank}:${card.suit}`)
+    }
+    expect(cards.size).toBe(16)
+    await act(players, watcher, { kind: 'fold' })
+    expect(playing(watcher).table.turn.seatId).toBe((initial.table.turn.seatId + 1) % players.length)
   } finally {
     await server.close()
   }
