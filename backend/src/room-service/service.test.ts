@@ -33,7 +33,7 @@ function createLobby() {
 
 afterEach(() => vi.useRealTimers())
 
-test('only the ready host can lock seats, and a settings change invalidates earlier confirmations', () => {
+test('only the ready host can deal, and a settings change invalidates earlier confirmations', () => {
   const { lobby, send, guest, view } = createLobby()
   try {
     const hostCredential = guest('host', 'Sam')
@@ -78,11 +78,11 @@ test('only the ready host can lock seats, and a settings change invalidates earl
       expect(send(connection, { type: 'room.ready', ...latestTarget, ready: true }).ok).toBe(true)
     }
     expect(send('host', { type: 'room.start', ...latestTarget }).ok).toBe(true)
-    expect(view('watcher').stage).toBe('locked')
+    expect(view('watcher').stage).toBe('playing')
     expect(send('watcher', { type: 'room.enter', code, role: 'player' })).toMatchObject({ ok: false, code: 'seating-closed' })
     guest('late')
     expect(send('late', { type: 'room.enter', code, role: 'spectator' }).ok).toBe(true)
-    expect(view('late')).toMatchObject({ stage: 'locked', spectatorCount: 2 })
+    expect(view('late')).toMatchObject({ stage: 'playing', spectatorCount: 2 })
   } finally {
     lobby.dispose()
   }

@@ -1,0 +1,276 @@
+import { randomUUID } from 'node:crypto'
+import { createServer, IncomingMessage, ServerResponse, type Server as HttpServer } from 'node:http'
+import type { Socket } from 'node:net'
+import { Duplex } from 'node:stream'
+
+import {
+  LobbyAcknowledgementSchema, RoomUpdateSchema,
+  type ClientToServerEvents, type LobbyCommandInput, type RoomSnapshot, type ServerToClientEvents,
+} from '@cg-poker/shared'
+import { Server } from 'socket.io'
+import { expect, test } from 'vitest'
+
+import { createDeck } from '../game-engine/index.js'
+import { registerLobby } from './lobby.js'
+
+// Use the real Socket.IO HTTP polling handler and serialized packets without opening a port.
+async function request(server: HttpServer, method: string, sid?: string, body?: string): Promise<string> {
+  const chunks: Buffer[] = []
+  const stream = new Duplex({
+    read() {},
+    write(chunk: Buffer, _encoding, done) {
+      chunks.push(chunk)
+      done()
+    },
+  }) as Socket
+  const req = new IncomingMessage(stream)
+  req.method = method
+  req.url = `/socket.io/?EIO=4&transport=polling${sid ? `&sid=${sid}` : ''}`
+  req.httpVersionMajor = 1
+  req.httpVersionMinor = 1
+  req.headers = { host: 'localhost', 'content-type': 'text/plain; charset=UTF-8' }
+  req.complete = true
+  const response = new ServerResponse(req)
+  response.assignSocket(stream)
+  const finished = new Promise<void>((resolve) => response.on('finish', resolve))
+  server.emit('request', req, response)
+  if (body) req.push(body)
+  req.push(null)
+  await finished
+  expect(response.statusCode).toBe(200)
+  const serialized = Buffer.concat(chunks).toString('utf8')
+  return serialized.slice(serialized.indexOf('\r\n\r\n') + 4)
+}
+
+async function connect(server: HttpServer, credential?: string) {
+  const open = await request(server, 'GET')
+  expect(open[0]).toBe('0')
+  const { sid } = JSON.parse(open.slice(1)) as { sid: string }
+  let sequence = 0
+  let snapshot: RoomSnapshot | null = null
+  let lastAck = 0
+
+  async function poll() {
+    const packets = (await request(server, 'GET', sid)).split('\x1e')
+    for (const packet of packets) {
+      if (!packet.startsWith('42')) continue
+      const [event, payload] = JSON.parse(packet.slice(2)) as [string, unknown]
+      if (event !== 'room.snapshot') continue
+      const update = RoomUpdateSchema.parse(payload)
+      expect(update.sequence).toBeGreaterThan(sequence)
+      if (snapshot && update.room?.code === snapshot.code) expect(update.room.revision).toBeGreaterThan(snapshot.revision)
+      sequence = update.sequence
+      snapshot = update.room
+    }
+    return packets
+  }
+
+  async function command(input: LobbyCommandInput | Record<string, unknown>, commandId = randomUUID()) {
+    const id = ++lastAck
+    const prefix = `43${id}`
+    const payload = JSON.stringify(['command', { ...input, commandId }])
+    expect(await request(server, 'POST', sid, `42${id}${payload}`)).toBe('ok')
+    let acknowledgement: string | undefined
+    while (!acknowledgement) acknowledgement = (await poll()).find((packet) => packet.startsWith(prefix + '['))
+    const [reply] = JSON.parse(acknowledgement.slice(prefix.length)) as [unknown]
+    return LobbyAcknowledgementSchema.parse(reply)
+  }
+
+  expect(await request(server, 'POST', sid, `40${JSON.stringify(credential ? { reconnectCredential: credential } : {})}`)).toBe('ok')
+  const handshake = await poll()
+  expect(handshake.some((packet) => packet.startsWith('40'))).toBe(true)
+  let session = handshake.find((packet) => packet.startsWith('42["session.state",'))
+  while (!session) session = (await poll()).find((packet) => packet.startsWith('42["session.state",'))
+  const [, guest] = JSON.parse(session.slice(2)) as [string, unknown]
+  expect(guest !== null).toBe(credential !== undefined)
+  return {
+    poll,
+    command,
+    view() {
+      if (!snapshot) throw new Error('Expected a room snapshot.')
+      return snapshot
+    },
+  }
+}
+
+type Client = Awaited<ReturnType<typeof connect>>
+
+async function bootstrap(client: Client, displayName: string): Promise<string> {
+  const response = await client.command({ type: 'session.bootstrap', displayName })
+  if (!response.ok || response.result.kind !== 'session') throw new Error('Expected a guest session.')
+  return response.result.reconnectCredential
+}
+
+function playing(client: Client) {
+  const room = client.view()
+  if (room.stage !== 'playing') throw new Error('Expected an active hand.')
+  return room
+}
+
+function turnTarget(room: ReturnType<typeof playing>) {
+  return { code: room.code, handId: room.table.handId, turnId: room.table.turn.turnId }
+}
+
+function wireServer() {
+  const http = createServer()
+  const io = new Server<ClientToServerEvents, ServerToClientEvents>(http, { serveClient: false, transports: ['polling'] })
+  registerLobby(io, createDeck)
+  return {
+    http,
+    async close() {
+      // Closing the simulated HTTP server has no listen handle to emit this event.
+      await io.close()
+      http.emit('close')
+    },
+  }
+}
+
+async function deal(players: readonly Client[], watcher: Client) {
+  const [host, ...guests] = players
+  expect((await host!.command({ type: 'room.create' })).ok).toBe(true)
+  const { code } = host!.view()
+  for (const player of guests) expect((await player.command({ type: 'room.enter', code, role: 'player' })).ok).toBe(true)
+  expect((await watcher.command({ type: 'room.enter', code, role: 'spectator' })).ok).toBe(true)
+  await host!.poll()
+  const target = { code, lobbyVersion: host!.view().lobbyVersion }
+  for (const player of players) expect((await player.command({ type: 'room.ready', ...target, ready: true })).ok).toBe(true)
+  expect((await host!.command({ type: 'room.start', ...target })).ok).toBe(true)
+  for (const client of [...guests, watcher]) await client.poll()
+}
+
+test('Socket.IO delivers only the owner’s cards and legal options until a contested reveal, including on reconnect', async () => {
+  const server = wireServer()
+  try {
+    const players = await Promise.all([connect(server.http), connect(server.http), connect(server.http)])
+    const watcher = await connect(server.http)
+    const credentials = await Promise.all(players.map((player, seatId) => bootstrap(player, `Player ${seatId}`)))
+    await bootstrap(watcher, 'Watcher')
+    await deal(players, watcher)
+    const original = playing(watcher)
+    const { seatId: foldingSeat } = original.table.turn
+    const { bigBlindSeatId, smallBlindSeatId } = original.table.positions
+    const publicBoard = original.table
+    expect(publicBoard.board).toEqual([])
+    expect(original.self).toEqual({ role: 'spectator' })
+    const deck = createDeck()
+    const dealOrder = [smallBlindSeatId, bigBlindSeatId, foldingSeat]
+    for (const [index, seatId] of dealOrder.entries()) {
+      const view = playing(players[seatId]!)
+      expect(view.table).toEqual(publicBoard)
+      expect(view.self).toMatchObject({ role: 'player', seatId, holeCards: [deck[index], deck[index + 3]] })
+      if (view.self.role === 'player') expect(view.self.legalActions.length > 0).toBe(seatId === foldingSeat)
+    }
+
+    const target = turnTarget(original)
+    const fold = { type: 'table.act', ...target, action: { kind: 'fold' } } as const
+    expect(await watcher.command(fold)).toMatchObject({ ok: false, code: 'player-required' })
+    expect(await players[bigBlindSeatId]!.command(fold)).toMatchObject({ ok: false, code: 'illegal-action' })
+    const folder = players[foldingSeat]!
+    expect(await folder.command({ ...fold, handId: target.handId + 1 })).toMatchObject({ ok: false, code: 'stale-turn' })
+    expect(await folder.command({ ...fold, seatId: bigBlindSeatId })).toMatchObject({ ok: false, code: 'invalid-command' })
+    expect(await folder.command({ ...fold, action: { kind: 'check' } })).toMatchObject({ ok: false, code: 'illegal-action' })
+    const actionId = randomUUID()
+    expect((await folder.command(fold, actionId)).ok).toBe(true)
+    const afterFold = playing(folder)
+    expect(await folder.command({ ...fold, action: { kind: 'call' } }, actionId)).toMatchObject({ ok: false, code: 'invalid-command' })
+    expect((await folder.command(fold, actionId)).ok).toBe(true)
+    expect(await folder.command(fold)).toMatchObject({ ok: false, code: 'stale-turn' })
+    expect(playing(folder).revision).toBe(afterFold.revision)
+    await watcher.poll()
+    expect(playing(watcher).table).toMatchObject({
+      turn: { seatId: smallBlindSeatId, turnId: target.turnId + 1 },
+      lastAction: { seatId: foldingSeat, action: { kind: 'fold' } },
+    })
+
+    const old = players[smallBlindSeatId]!
+    await old.poll()
+    const replacement = await connect(server.http, credentials[smallBlindSeatId])
+    expect(playing(replacement).self).toEqual(playing(old).self)
+    expect(await old.poll()).toContain('41')
+    players[smallBlindSeatId] = replacement
+    await watcher.poll()
+    expect(playing(watcher).self).toEqual({ role: 'spectator' })
+    expect(playing(watcher).table.turn).toEqual(afterFold.table.turn)
+    const call = {
+      type: 'table.act', ...turnTarget(playing(replacement)), action: { kind: 'call' },
+    } as const
+    const callId = randomUUID()
+    expect((await replacement.command(call, callId)).ok).toBe(true)
+    const afterCall = playing(replacement)
+    expect(afterCall.table.committedChips).toBe(20)
+    expect((await replacement.command(call, callId)).ok).toBe(true)
+    expect(playing(replacement)).toEqual(afterCall)
+    await watcher.poll()
+
+    while (watcher.view().stage === 'playing') {
+      const current = playing(watcher)
+      const actor = players[current.table.turn.seatId]!
+      expect((await actor.command({ type: 'table.act', ...turnTarget(current), action: { kind: 'check' } })).ok).toBe(true)
+      await watcher.poll()
+    }
+
+    const result = watcher.view()
+    expect(result.stage).toBe('between-hands')
+    if (result.stage !== 'between-hands') throw new Error('Expected a settled hand.')
+    expect(result.table.board).toEqual([deck[7], deck[8], deck[9], deck[11], deck[13]])
+    expect(result.table.result).toMatchObject({
+      kind: 'showdown',
+      revealed: [
+        { seatId: smallBlindSeatId, holeCards: [deck[0], deck[3]] },
+        { seatId: bigBlindSeatId, holeCards: [deck[1], deck[4]] },
+      ],
+    })
+    expect(result.self).toEqual({ role: 'spectator' })
+    expect(result.table.pots[0]?.chips).toBe(20)
+    expect(result.table.players.reduce((chips, player) => chips + player.stack, 0)).toBe(3000)
+    for (const player of players) {
+      if (player.view().stage === 'playing') await player.poll()
+      expect(player.view()).toMatchObject({ stage: 'between-hands', table: result.table, self: { legalActions: [] } })
+    }
+
+    const restored = await connect(server.http, credentials[foldingSeat])
+    expect(restored.view().self).toEqual({
+      role: 'player', seatId: foldingSeat, holeCards: [deck[2], deck[5]], legalActions: [],
+    })
+    expect(restored.view()).toMatchObject({ table: result.table })
+  } finally {
+    await server.close()
+  }
+})
+
+test('Socket.IO hides the cards of an uncontested winner from current and late spectators', async () => {
+  const server = wireServer()
+  try {
+    const players = await Promise.all([connect(server.http), connect(server.http)])
+    const watcher = await connect(server.http)
+    await Promise.all(players.map((player, seatId) => bootstrap(player, `Player ${seatId}`)))
+    await bootstrap(watcher, 'Watcher')
+    await deal(players, watcher)
+    const initial = playing(watcher)
+    const actor = players[initial.table.turn.seatId]!
+    const { code } = initial
+
+    expect(await actor.command({ type: 'room.leave', code })).toMatchObject({ ok: false, code: 'hand-in-progress' })
+    expect((await actor.command({ type: 'table.act', ...turnTarget(initial), action: { kind: 'fold' } })).ok).toBe(true)
+    await watcher.poll()
+    const result = watcher.view()
+    expect(result).toMatchObject({
+      stage: 'between-hands',
+      self: { role: 'spectator' },
+      table: {
+        board: [],
+        result: { kind: 'uncontested', winnerSeatId: initial.table.positions.bigBlindSeatId },
+        pots: [{ chips: 10 }],
+        refund: { seatId: initial.table.positions.bigBlindSeatId, chips: 5 },
+      },
+    })
+    const late = await connect(server.http)
+    await bootstrap(late, 'Late spectator')
+    expect(await late.command({ type: 'room.enter', code, role: 'player' })).toMatchObject({ ok: false, code: 'seating-closed' })
+    expect((await late.command({ type: 'room.enter', code, role: 'spectator' })).ok).toBe(true)
+    if (result.stage !== 'between-hands') throw new Error('Expected a settled hand.')
+    expect(late.view()).toMatchObject({ stage: 'between-hands', self: { role: 'spectator' }, table: result.table })
+  } finally {
+    await server.close()
+  }
+})

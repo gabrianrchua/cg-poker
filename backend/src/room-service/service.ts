@@ -12,7 +12,8 @@ import {
   type RoomSnapshot,
 } from '@cg-poker/shared'
 
-import { canStart, findSeat, type Guest, type Room } from './model.js'
+import { applyBettingAction, settleHand, shuffleDeck, startHand, type Card } from '../game-engine/index.js'
+import { canStart, findSeat, roomStage, type Guest, type Room } from './model.js'
 import { projectRoom, projectRoomEntry } from './views.js'
 
 const SEAT_RECONNECT_MS = 60_000
@@ -37,9 +38,13 @@ export class LobbyService {
   readonly #credentials = new Map<string, Guest>()
   readonly #connections = new Map<string, Guest>()
   readonly #sendSnapshot: (connectionId: string, snapshot: RoomSnapshot | null) => void
+  readonly #dealDeck: () => readonly Card[]
 
-  constructor(sendSnapshot: (connectionId: string, snapshot: RoomSnapshot | null) => void) {
+  constructor(sendSnapshot: (connectionId: string, snapshot: RoomSnapshot | null) => void,
+    dealDeck = () => shuffleDeck(randomInt),
+  ) {
     this.#sendSnapshot = sendSnapshot
+    this.#dealDeck = dealDeck
   }
 
   connect(connectionId: string, credential?: string): { guest: GuestIdentity | null; previousConnectionId?: string } {
@@ -65,13 +70,14 @@ export class LobbyService {
 
     this.#connections.delete(connectionId)
     guest.connectionId = undefined
-    const seated = guest.room && findSeat(guest.room, guest)
-    guest.expiry = setTimeout(() => {
-      this.#leaveRoom(guest)
-      this.#credentials.delete(guest.reconnectCredential)
-    }, seated ? SEAT_RECONNECT_MS : IDLE_ROOM_MS).unref()
+    const room = guest.room
+    const seat = room && findSeat(room, guest)
+    // An active hand retains its seats until match withdrawals can resolve their turns.
+    if (!room || !seat || roomStage(room) !== 'playing') {
+      this.#scheduleGuestExpiry(guest, seat ? SEAT_RECONNECT_MS : IDLE_ROOM_MS)
+    }
 
-    if (guest.room) this.#publish(guest.room)
+    if (room) this.#publish(room)
   }
 
   command(connectionId: string, command: LobbyCommand): LobbyAcknowledgement {
@@ -134,14 +140,19 @@ export class LobbyService {
     const room = guest.room
     if (!room || room.code !== command.code) return rejected('not-in-room', 'You are not in this room.')
 
+    const seat = findSeat(room, guest)
     if (command.type === 'room.leave') {
+      if (seat && roomStage(room) === 'playing') return rejected('hand-in-progress', 'Your seat stays at the table until this hand ends.')
       this.#leaveRoom(guest)
       return updated
     }
 
-    if (room.stage !== 'waiting') return rejected('seating-closed', 'The lobby has already been locked.')
+    if (command.type === 'table.act') {
+      if (!seat) return rejected('player-required', 'Only seated players can bet.')
+      return this.#act(room, seat.seatId, command)
+    }
 
-    const seat = findSeat(room, guest)
+    if (room.hand) return rejected('seating-closed', 'The first hand has already been dealt.')
     if (!seat) return rejected('player-required', 'Take a seat to use player controls.')
     if (command.lobbyVersion !== room.lobbyVersion) {
       return rejected('stale-lobby', 'The seats or settings changed. Review the lobby and try again.')
@@ -167,7 +178,50 @@ export class LobbyService {
     }
 
     if (!canStart(room, guest)) return rejected('not-ready', 'At least two players must be connected and ready.')
-    room.stage = 'locked'
+    const state = startHand({
+      seats: room.seats.map(({ seatId }) => ({ seatId, stack: room.settings.startingStack })),
+      button: { kind: 'first-hand', buttonSeatId: room.seats[randomInt(room.seats.length)]!.seatId },
+      deck: this.#dealDeck(),
+      settings: room.settings,
+    })
+    room.hand = {
+      handId: 1,
+      turnId: 1,
+      state,
+      names: new Map(room.seats.map(({ seatId, guest }) => [seatId, guest.displayName])),
+      lastAction: null,
+      settlement: state.phase.kind === 'betting' ? null : settleHand(state),
+    }
+    this.#publish(room)
+    return updated
+  }
+
+  #act(room: Room, seatId: number, command: Extract<LobbyCommand, { type: 'table.act' }>): LobbyAcknowledgement {
+    const hand = room.hand
+    if (!hand || hand.settlement || command.handId !== hand.handId || command.turnId !== hand.turnId) {
+      return rejected('stale-turn', 'This turn has ended. Check the current table before trying again.')
+    }
+
+    const result = applyBettingAction(hand.state, seatId, command.action)
+    if (!result.accepted) return rejected('illegal-action', result.reason === 'out-of-turn'
+      ? 'It is another player’s turn.'
+      : 'That action is unavailable. Check the current betting options.')
+
+    const before = hand.state.players.find((player) => player.seatId === seatId)!
+    const after = result.state.players.find((player) => player.seatId === seatId)!
+    const settlement = result.state.phase.kind === 'betting' ? null : settleHand(result.state)
+    room.hand = {
+      ...hand,
+      state: result.state,
+      turnId: hand.turnId + 1,
+      lastAction: { seatId, action: command.action, chipsPaid: before.stack - after.stack, street: hand.state.street },
+      settlement,
+    }
+    if (settlement) {
+      for (const { guest } of room.seats) {
+        if (!guest.connectionId) this.#scheduleGuestExpiry(guest, SEAT_RECONNECT_MS)
+      }
+    }
     this.#publish(room)
     return updated
   }
@@ -184,7 +238,7 @@ export class LobbyService {
       code,
       seats: [{ seatId: 0, guest, ready: false }],
       spectators: new Set(),
-      stage: 'waiting',
+      hand: undefined,
       settings: { ...DEFAULT_MATCH_SETTINGS },
       revision: 0,
       lobbyVersion: 0,
@@ -204,7 +258,7 @@ export class LobbyService {
     if (findSeat(room, guest) || (role === 'spectator' && room.spectators.has(guest))) return updated
 
     if (role === 'player') {
-      if (room.stage !== 'waiting') return rejected('seating-closed', 'Seating is closed. You can still watch.')
+      if (room.hand) return rejected('seating-closed', 'Seating is closed. You can still watch.')
       if (room.seats.length >= MAX_PLAYERS) return rejected('room-full', 'All eight seats are taken. You can still watch.')
 
       let seatId = 0
@@ -230,11 +284,18 @@ export class LobbyService {
     const seatIndex = room.seats.findIndex((seat) => seat.guest === guest)
     if (seatIndex >= 0) {
       room.seats.splice(seatIndex, 1)
-      if (room.stage === 'waiting') this.#resetReady(room)
+      if (!room.hand) this.#resetReady(room)
     }
 
     if (guest.connectionId) this.#sendSnapshot(guest.connectionId, null)
     this.#publish(room)
+  }
+
+  #scheduleGuestExpiry(guest: Guest, delay: number): void {
+    guest.expiry = setTimeout(() => {
+      this.#leaveRoom(guest)
+      this.#credentials.delete(guest.reconnectCredential)
+    }, delay).unref()
   }
 
   #resetReady(room: Room): void {
@@ -261,6 +322,10 @@ export class LobbyService {
     for (const guest of [...room.seats.map((seat) => seat.guest), ...room.spectators]) {
       guest.room = undefined
       if (guest.connectionId) this.#sendSnapshot(guest.connectionId, null)
+      else {
+        clearTimeout(guest.expiry)
+        this.#credentials.delete(guest.reconnectCredential)
+      }
     }
   }
 }

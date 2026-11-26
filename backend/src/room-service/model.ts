@@ -1,4 +1,6 @@
-import { MIN_PLAYERS, type LobbyAcknowledgement, type MatchSettings } from '@cg-poker/shared'
+import { MIN_PLAYERS, type LobbyAcknowledgement, type MatchSettings, type PlayingTable, type RoomEntry } from '@cg-poker/shared'
+
+import type { HandSettlement, HandState } from '../game-engine/index.js'
 
 export interface Guest {
   readonly reconnectCredential: string
@@ -15,11 +17,20 @@ export interface Seat {
   ready: boolean
 }
 
+export interface RoomHand {
+  readonly handId: number
+  readonly turnId: number
+  readonly names: ReadonlyMap<number, string>
+  readonly state: HandState
+  readonly lastAction: PlayingTable['lastAction']
+  readonly settlement: HandSettlement | null
+}
+
 export interface Room {
   readonly code: string
   readonly seats: Seat[]
   readonly spectators: Set<Guest>
-  stage: 'waiting' | 'locked'
+  hand: RoomHand | undefined
   settings: MatchSettings
   revision: number
   lobbyVersion: number
@@ -32,8 +43,13 @@ export function findSeat(room: Room, guest: Guest): Seat | undefined {
 }
 
 export function canStart(room: Room, guest: Guest): boolean {
-  return room.stage === 'waiting'
+  return room.hand === undefined
     && room.seats[0]?.guest === guest
     && room.seats.length >= MIN_PLAYERS
     && room.seats.every((seat) => seat.ready && seat.guest.connectionId !== undefined)
+}
+
+export function roomStage(room: Room): RoomEntry['stage'] {
+  if (!room.hand) return 'waiting'
+  return room.hand.settlement ? 'between-hands' : 'playing'
 }

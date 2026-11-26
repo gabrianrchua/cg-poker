@@ -6,12 +6,14 @@ import {
 } from '@cg-poker/shared'
 import type { Server } from 'socket.io'
 
+import type { Card } from '../game-engine/index.js'
 import { LobbyService } from '../room-service/service.js'
 
-export function registerLobby(io: Server<ClientToServerEvents, ServerToClientEvents>): void {
+export function registerLobby(io: Server<ClientToServerEvents, ServerToClientEvents>, dealDeck?: () => readonly Card[]): void {
+  let sequence = 0
   const lobby = new LobbyService((connectionId, snapshot) => {
-    io.sockets.sockets.get(connectionId)?.emit('room.snapshot', snapshot)
-  })
+    io.sockets.sockets.get(connectionId)?.emit('room.snapshot', { sequence: ++sequence, room: snapshot })
+  }, dealDeck)
 
   io.on('connection', (socket) => {
     const auth = SocketAuthSchema.safeParse(socket.handshake.auth)

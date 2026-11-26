@@ -1,4 +1,4 @@
-import { MAX_PLAYERS, MAX_STARTING_STACK, MIN_PLAYERS, MatchSettingsSchema, type MatchSettings } from '@cg-poker/shared'
+import { MAX_PLAYERS, MAX_STARTING_STACK, MIN_PLAYERS, MatchSettingsSchema, type MatchSettings, type Street } from '@cg-poker/shared'
 
 import { copyDeck, type Card } from './cards.js'
 import { assignPositions, clockwiseAfter, isSeatId, type ButtonAssignment, type HandPositions } from './positions.js'
@@ -15,7 +15,7 @@ export interface HandPlayer extends SeatStack {
   readonly committedThisHand: number
 }
 
-export type Street = 'preflop' | 'flop' | 'turn' | 'river'
+export type { Street } from '@cg-poker/shared'
 
 // The deck, burns, and hole cards belong to the server's internal hand state.
 export interface DealtHand {

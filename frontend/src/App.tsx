@@ -6,6 +6,7 @@ import { readRoute, roomPath } from './routes'
 import { GuestNameForm, HomeScreen } from './screens/HomeScreen'
 import { LobbyScreen } from './screens/LobbyScreen'
 import { RoomEntryScreen } from './screens/RoomEntryScreen'
+import { TableScreen } from './screens/TableScreen'
 
 export function App() {
   const { status, guest, room, send } = useLobbyConnection()
@@ -46,7 +47,7 @@ export function App() {
       await send(input)
       return true
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : 'The lobby request failed.')
+      setError(cause instanceof Error ? cause.message : 'The room request failed.')
       return false
     } finally {
       setBusy(false)
@@ -59,7 +60,12 @@ export function App() {
     return result.entry
   }, [send])
 
-  const title = room ? (room.stage === 'waiting' ? 'Waiting room' : 'Lobby locked') : 'CG Poker'
+  const title = room ? (room.stage === 'waiting' ? 'Waiting room' : 'Poker table') : 'CG Poker'
+
+  function leaveRoom() {
+    if (!room) return
+    void command({ type: 'room.leave', code: room.code }).then((left) => { if (left) navigate('/', true) })
+  }
 
   return (
     <main className="shell">
@@ -75,13 +81,9 @@ export function App() {
       )}
       {error && <p role="alert" className="notice">{error}</p>}
       {room ? (
-        <LobbyScreen
-          room={room} disabled={disabled}
-          onCommand={(input) => void command(input)}
-          onLeave={() => {
-            void command({ type: 'room.leave', code: room.code }).then((left) => { if (left) navigate('/', true) })
-          }}
-        />
+        room.stage === 'waiting'
+          ? <LobbyScreen room={room} disabled={disabled} onCommand={(input) => void command(input)} onLeave={leaveRoom} />
+          : <TableScreen room={room} disabled={disabled} onCommand={(input) => void command(input)} onLeave={leaveRoom} />
       ) : route.kind === 'invalid' ? (
         <p className="notice">This room link is invalid. <a href="/">Back to rooms</a></p>
       ) : !guest ? (

@@ -1,14 +1,11 @@
-const ranks = [2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14] as const
-const suits = ['clubs', 'diamonds', 'hearts', 'spades'] as const
-const deckSize = ranks.length * suits.length
+import { CARD_RANKS, CARD_SUITS, type Card } from '@cg-poker/shared'
 
-export interface Card {
-  readonly rank: typeof ranks[number]
-  readonly suit: typeof suits[number]
-}
+export type { Card } from '@cg-poker/shared'
+
+const deckSize = CARD_RANKS.length * CARD_SUITS.length
 
 export function createDeck(): readonly Card[] {
-  return suits.flatMap((suit) => ranks.map((rank) => ({ rank, suit })))
+  return CARD_SUITS.flatMap((suit) => CARD_RANKS.map((rank) => ({ rank, suit })))
 }
 
 /** The caller supplies a uniform integer in [0, upperBound), such as Node's randomInt. */
@@ -33,7 +30,7 @@ export function copyDeck(deck: readonly Card[]): readonly Card[] {
 
   const seen = new Set<string>()
   return Array.from(deck, (card) => {
-    if (!card || !ranks.includes(card.rank) || !suits.includes(card.suit)) {
+    if (!card || !CARD_RANKS.includes(card.rank) || !CARD_SUITS.includes(card.suit)) {
       throw new RangeError('The deck contains an invalid card.')
     }
     const { rank, suit } = card

@@ -1,7 +1,7 @@
 import {
   GuestIdentitySchema,
   LobbyAcknowledgementSchema,
-  RoomSnapshotSchema,
+  RoomUpdateSchema,
   SocketAuthSchema,
   type ClientToServerEvents,
   type GuestIdentity,
@@ -49,6 +49,7 @@ export function useLobbyConnection() {
   useEffect(() => {
     const socket: LobbySocket = io({ autoConnect: false, auth: { reconnectCredential: readCredential() } })
     socketRef.current = socket
+    let lastSequence = 0
 
     socket.on('session.state', (value) => {
       const session = GuestIdentitySchema.nullable().safeParse(value)
@@ -64,16 +65,17 @@ export function useLobbyConnection() {
     })
 
     socket.on('room.snapshot', (value) => {
-      const snapshot = RoomSnapshotSchema.nullable().safeParse(value)
-      if (!snapshot.success) return
-
-      const next = snapshot.data
-      setRoom((previous) => previous && next && previous.code === next.code && previous.revision >= next.revision
-        ? previous
-        : next)
+      const update = RoomUpdateSchema.safeParse(value)
+      if (!update.success || update.data.sequence <= lastSequence) return
+      lastSequence = update.data.sequence
+      setRoom(update.data.room)
     })
 
-    socket.on('disconnect', () => setStatus(socket.active ? 'reconnecting' : 'disconnected'))
+    socket.on('disconnect', () => {
+      lastSequence = 0
+      setRoom(null)
+      setStatus(socket.active ? 'reconnecting' : 'disconnected')
+    })
     socket.on('connect_error', () => setStatus(socket.active ? 'reconnecting' : 'disconnected'))
     socket.connect()
 

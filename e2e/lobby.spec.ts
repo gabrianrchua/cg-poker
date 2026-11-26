@@ -5,7 +5,7 @@ async function continueAs(page: Page, displayName: string) {
   await page.getByRole('button', { name: 'Continue as guest' }).click()
 }
 
-test('two players confirm settings and lock their room while a third browser watches', async ({ browser, baseURL }) => {
+test('two players confirm settings and complete a hand while a third browser watches', async ({ browser, baseURL }) => {
   const contexts = await Promise.all([
     browser.newContext({ baseURL }),
     browser.newContext({ baseURL }),
@@ -23,8 +23,8 @@ test('two players confirm settings and lock their room while a third browser wat
     await expect(host).toHaveURL(/\/room\/[A-Z2-9]{8}$/u)
     const invite = host.url()
     const code = new URL(invite).pathname.slice('/room/'.length)
-    const lockSeats = host.getByRole('button', { name: 'Lock seats' })
-    await expect(lockSeats).toBeDisabled()
+    const deal = host.getByRole('button', { name: 'Deal first hand' })
+    await expect(deal).toBeDisabled()
 
     await player.goto('/')
     await continueAs(player, 'Lee')
@@ -46,25 +46,46 @@ test('two players confirm settings and lock their room while a third browser wat
     const readyButton = 'Confirm settings and ready up'
     await host.getByRole('button', { name: readyButton }).click()
     await player.getByRole('button', { name: readyButton }).click()
-    await expect(lockSeats).toBeEnabled()
+    await expect(deal).toBeEnabled()
     await host.getByLabel('Starting stack', { exact: true }).fill('1500')
     await host.getByLabel('Small blind', { exact: true }).fill('10')
     await host.getByLabel('Big blind', { exact: true }).fill('20')
     await host.getByRole('button', { name: 'Save settings' }).click()
     await expect(watcher.getByText('10 / 20', { exact: true })).toBeVisible()
-    await expect(lockSeats).toBeDisabled()
-    await expect(player.getByRole('button', { name: 'Lock seats' })).toHaveCount(0)
+    await expect(deal).toBeDisabled()
+    await expect(player.getByRole('button', { name: 'Deal first hand' })).toHaveCount(0)
 
     await player.reload()
     await expect(player.getByRole('listitem').filter({ hasText: 'Lee' })).toContainText('(you)')
     await host.getByRole('button', { name: readyButton }).click()
     await player.getByRole('button', { name: readyButton }).click()
-    await expect(lockSeats).toBeEnabled()
-    await lockSeats.click()
+    await expect(deal).toBeEnabled()
+    await deal.click()
     for (const page of [host, player, watcher]) {
-      await expect(page.getByRole('heading', { name: 'Lobby locked' })).toBeVisible()
+      await expect(page.getByRole('heading', { name: 'Poker table' })).toBeVisible()
     }
-    await expect(watcher.getByRole('button', { name: 'Take a seat' })).toHaveCount(0)
+    const call = { name: 'Call 10', exact: true }
+    const [button, bigBlind] = await host.getByRole('button', call).isVisible() ? [host, player] : [player, host]
+    for (const page of [host, player]) {
+      await expect(page.getByRole('region', { name: 'Your cards' }).getByRole('img')).toHaveCount(2)
+    }
+    await expect(watcher.getByRole('region', { name: 'Your cards' })).toHaveCount(0)
+    await expect(watcher.getByRole('button', { name: 'Fold', exact: true })).toHaveCount(0)
+    await button.getByRole('button', call).click()
+
+    await bigBlind.reload()
+    await bigBlind.getByRole('button', { name: 'Check', exact: true }).click()
+    await expect(watcher.getByRole('group', { name: 'Community cards' }).getByRole('img')).toHaveCount(3)
+    await bigBlind.getByLabel('Bet to', { exact: true }).fill('25')
+    await bigBlind.getByRole('button', { name: 'Bet', exact: true }).click()
+    await button.getByRole('button', { name: 'Fold', exact: true }).click()
+    for (const page of [host, player, watcher]) {
+      await expect(page.getByRole('heading', { name: 'Hand result' })).toBeVisible()
+      await expect(page.getByText('Main pot · 40 chips')).toBeVisible()
+      await expect(page.getByText(/25 uncalled chips returned/u)).toBeVisible()
+      await expect(page.getByRole('list', { name: 'Revealed hands' })).toHaveCount(0)
+    }
+    expect(await watcher.evaluate(() => document.documentElement.scrollWidth)).toBe(320)
   } finally {
     await Promise.all(contexts.map((context) => context.close()))
   }

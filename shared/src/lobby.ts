@@ -1,8 +1,11 @@
 import { z } from 'zod'
 
+import {
+  BettingActionSchema, HandSequenceSchema, MAX_PLAYERS, MAX_STARTING_STACK, PlayingTableSchema,
+  SeatIdSchema, SettledTableSchema, TablePlayerSelfSchema,
+} from './table.js'
+
 export const MIN_PLAYERS = 2
-export const MAX_PLAYERS = 8
-export const MAX_STARTING_STACK = 1_000_000
 export const MAX_DISPLAY_NAME_LENGTH = 24
 export const ROOM_CODE_LENGTH = 8
 export const ROOM_CODE_ALPHABET = '23456789ABCDEFGHJKLMNPQRSTUVWXYZ'
@@ -57,15 +60,17 @@ export const LobbyCommandSchema = z.discriminatedUnion('type', [
   z.strictObject({ commandId, type: z.literal('room.settings'), ...lobbyTarget, settings: MatchSettingsSchema }),
   z.strictObject({ commandId, type: z.literal('room.ready'), ...lobbyTarget, ready: z.boolean() }),
   z.strictObject({ commandId, type: z.literal('room.start'), ...lobbyTarget }),
+  z.strictObject({
+    commandId, type: z.literal('table.act'), ...roomTarget,
+    handId: HandSequenceSchema, turnId: HandSequenceSchema, action: BettingActionSchema,
+  }),
 ])
 
 export type LobbyCommand = z.infer<typeof LobbyCommandSchema>
 type WithoutCommandId<T> = T extends LobbyCommand ? Omit<T, 'commandId'> : never
 export type LobbyCommandInput = WithoutCommandId<LobbyCommand>
 
-// The locked lobby is the handoff point to the game engine once it can deal.
-const stage = z.enum(['waiting', 'locked'])
-const seatId = z.number().int().min(0).max(MAX_PLAYERS - 1)
+const stage = z.enum(['waiting', 'playing', 'between-hands'])
 
 export const RoomEntrySchema = z.strictObject({
   code: RoomCodeSchema,
@@ -73,24 +78,42 @@ export const RoomEntrySchema = z.strictObject({
   playerCount: z.number().int().min(0).max(MAX_PLAYERS),
 })
 
-export const RoomSnapshotSchema = z.strictObject({
+const snapshotFields = {
   code: RoomCodeSchema,
-  stage,
   revision: version,
   lobbyVersion: version,
   settings: MatchSettingsSchema,
   seats: z.array(z.strictObject({
-    seatId,
+    seatId: SeatIdSchema,
     displayName: DisplayNameSchema,
     host: z.boolean(),
     connected: z.boolean(),
     ready: z.boolean(),
   })).max(MAX_PLAYERS),
   spectatorCount: z.number().int().nonnegative(),
+}
+
+const spectatorSelf = z.strictObject({ role: z.literal('spectator') })
+const tableSelf = z.discriminatedUnion('role', [spectatorSelf, TablePlayerSelfSchema])
+
+const waitingRoom = z.strictObject({
+  ...snapshotFields,
+  stage: z.literal('waiting'),
   self: z.discriminatedUnion('role', [
-    z.strictObject({ role: z.literal('spectator') }),
-    z.strictObject({ role: z.literal('player'), seatId, canStart: z.boolean() }),
+    spectatorSelf,
+    z.strictObject({ role: z.literal('player'), seatId: SeatIdSchema, canStart: z.boolean() }),
   ]),
+})
+
+export const RoomSnapshotSchema = z.discriminatedUnion('stage', [
+  waitingRoom,
+  z.strictObject({ ...snapshotFields, stage: z.literal('playing'), table: PlayingTableSchema, self: tableSelf }),
+  z.strictObject({ ...snapshotFields, stage: z.literal('between-hands'), table: SettledTableSchema, self: tableSelf }),
+])
+
+export const RoomUpdateSchema = z.strictObject({
+  sequence: HandSequenceSchema,
+  room: RoomSnapshotSchema.nullable(),
 })
 
 const ackResult = z.discriminatedUnion('kind', [
@@ -102,6 +125,7 @@ const ackResult = z.discriminatedUnion('kind', [
 export const CommandErrorCodeSchema = z.enum([
   'invalid-command', 'guest-required', 'not-found', 'already-in-room', 'not-in-room',
   'room-full', 'seating-closed', 'player-required', 'host-required', 'stale-lobby', 'not-ready',
+  'stale-turn', 'illegal-action', 'hand-in-progress',
 ])
 
 export const LobbyAcknowledgementSchema = z.discriminatedUnion('ok', [
@@ -121,5 +145,5 @@ export interface ClientToServerEvents {
 
 export interface ServerToClientEvents {
   'session.state': (guest: GuestIdentity | null) => void
-  'room.snapshot': (room: RoomSnapshot | null) => void
+  'room.snapshot': (update: z.infer<typeof RoomUpdateSchema>) => void
 }

@@ -24,7 +24,7 @@ Use the room link or code and choose **Watch**. You can follow the live board, c
 
 The first release covers human players, live spectating, and an entire match from the first deal to a winner. Bots, taking over a bot’s seat, and joining an in-progress match as a new player are ideas for later.
 
-The lobby is available for creating invite rooms, joining or watching, and confirming settings. The host can lock seats once at least two players are connected and everyone is ready. Cards and betting are in development. See [PLAN.md](PLAN.md) for the architecture and build sequence.
+You can create an invite room and play or watch the first hand through to its payouts. The table pauses at that result while the rest of the match lifecycle is in development. See [PLAN.md](PLAN.md) for the architecture and build sequence.
 
 ## Local development
 
@@ -53,4 +53,4 @@ npx playwright install chromium
 npm run test:e2e
 ```
 
-Playwright starts both modes and checks the homepage, health endpoint, WebSocket connection, and a three-browser lobby flow. It needs ports 3000, 3001, and 5173 free.
+Playwright starts both modes and checks the homepage, health endpoint, WebSocket connection, and a three-browser flow from lobby to hand result. It needs ports 3000, 3001, and 5173 free.

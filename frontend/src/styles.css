@@ -190,3 +190,94 @@ input {
   min-width: 0;
   gap: 0.25rem;
 }
+
+.poker-table {
+  display: grid;
+  gap: 0.875rem;
+}
+
+.board-panel {
+  background: #1a4839;
+}
+
+.table-meta, .seat-status {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0.3rem 0.75rem;
+}
+
+.seat-status {
+  justify-content: flex-start;
+  font-size: 0.875rem;
+}
+
+.card-row {
+  display: flex;
+  gap: clamp(0.25rem, 2vw, 0.6rem);
+}
+
+.playing-card {
+  display: grid;
+  align-content: center;
+  justify-items: center;
+  width: clamp(2rem, 12vw, 3.6rem);
+  aspect-ratio: 5 / 7;
+  border: 1px solid #e4dfd3;
+  border-radius: 0.35rem;
+  background: #fcf9f1;
+  color: #142720;
+  font-size: clamp(1rem, 5vw, 1.65rem);
+  font-weight: 750;
+  line-height: 1.05;
+}
+
+.red-card {
+  color: #a42435;
+}
+
+.empty-card {
+  border: 1px dashed var(--border);
+  background: #183a2f;
+}
+
+.table-list {
+  display: grid;
+  gap: 0.55rem;
+  padding: 0;
+  list-style: none;
+}
+
+.table-list li {
+  display: grid;
+  gap: 0.25rem;
+  min-width: 0;
+  padding: 0.65rem;
+  border: 1px solid var(--border);
+  border-radius: 0.45rem;
+}
+
+.table-seats, .showdown-list {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
+}
+
+.table-seats .acting-seat {
+  border-color: var(--accent);
+}
+
+.wager-form {
+  display: grid;
+  grid-template-columns: minmax(0, 11rem) auto;
+  justify-content: start;
+  align-items: end;
+  gap: 0.4rem 0.65rem;
+}
+
+.wager-form label {
+  display: grid;
+  gap: 0.25rem;
+}
+
+.wager-form p {
+  grid-column: 1 / -1;
+}

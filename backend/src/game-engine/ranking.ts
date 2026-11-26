@@ -1,19 +1,14 @@
-import type { Card } from './cards.js'
-
-const categories = [
-  'high-card', 'one-pair', 'two-pair', 'three-of-a-kind', 'straight', 'flush',
-  'full-house', 'four-of-a-kind', 'straight-flush',
-] as const
+import { HAND_CATEGORIES, type Card } from '@cg-poker/shared'
 
 export interface HandRank {
-  readonly category: typeof categories[number]
+  readonly category: typeof HAND_CATEGORIES[number]
   // The first differing rank decides a tie within a category. Suits have no rank.
   readonly tiebreakers: readonly number[]
 }
 
 /** Compare from left to right, returning a positive value when left wins. */
 export function compareHandRanks(left: HandRank, right: HandRank): number {
-  const categoryDifference = categories.indexOf(left.category) - categories.indexOf(right.category)
+  const categoryDifference = HAND_CATEGORIES.indexOf(left.category) - HAND_CATEGORIES.indexOf(right.category)
   if (categoryDifference !== 0) return categoryDifference
 
   for (const [index, rank] of left.tiebreakers.entries()) {

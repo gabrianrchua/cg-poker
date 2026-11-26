@@ -44,7 +44,7 @@ export function RoomEntryScreen({ code, online, disabled, onInspect, onEnter }: 
 
   const { entry } = lookup
   const full = entry.playerCount >= MAX_PLAYERS
-  const locked = entry.stage === 'locked'
+  const locked = entry.stage !== 'waiting'
   return (
     <section className="panel">
       <h2>Room <span className="room-code">{entry.code}</span></h2>

@@ -1,15 +1,8 @@
+import type { BettingAction, LegalAction } from '@cg-poker/shared'
+
 import { dealHand, dealNextStreet, getTurnOrder, type DealtHand, type StartHandInput } from './hand.js'
 
-export type BettingAction =
-  | { readonly kind: 'check' | 'call' | 'fold' | 'all-in' }
-  // Bet and raise amounts are the player's total commitment for the current street.
-  | { readonly kind: 'bet' | 'raise'; readonly to: number }
-
-export type LegalAction =
-  | { readonly kind: 'check' | 'fold' }
-  | { readonly kind: 'call'; readonly chips: number }
-  | { readonly kind: 'bet' | 'raise'; readonly minTo: number; readonly maxTo: number }
-  | { readonly kind: 'all-in'; readonly to: number }
+export type { BettingAction, LegalAction } from '@cg-poker/shared'
 
 interface BettingRound {
   readonly wagerTo: number
