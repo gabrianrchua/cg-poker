@@ -1,39 +1,192 @@
 :root {
+  color-scheme: dark;
   font-family: system-ui, sans-serif;
   color: #f6f7f2;
-  background: #112c25;
+  background-color: #112c25;
   font-synthesis: none;
+  line-height: 1.5;
+  --muted: #bed3c7;
+  --panel: #19392f;
+  --border: #527164;
+  --accent: #f1d48c;
+}
+
+*, *::before, *::after {
+  box-sizing: border-box;
 }
 
 body {
   margin: 0;
 }
 
-.home {
-  box-sizing: border-box;
-  display: grid;
-  align-content: center;
-  min-height: 100svh;
-  max-width: 52rem;
-  margin-inline: auto;
-  padding: 3rem clamp(1.5rem, 5vw, 4rem);
-}
-
-.home h1 {
-  margin: 0 0 1rem;
-  font-size: clamp(2.75rem, 9vw, 5rem);
-  line-height: 1;
-}
-
-.home p {
-  max-width: 36ch;
+h1, h2, p, dl, ul {
   margin: 0;
-  font-size: clamp(1.1rem, 3vw, 1.4rem);
-  line-height: 1.5;
 }
 
-.home .home-status {
-  margin-top: 1.5rem;
-  color: #b5d2c3;
-  font-size: 1rem;
+h1, h2 {
+  line-height: 1.15;
+}
+
+h1 {
+  font-size: clamp(2.3rem, 7vw, 4rem);
+}
+
+h2 {
+  font-size: 1.25rem;
+}
+
+a {
+  color: var(--accent);
+}
+
+button, input {
+  min-height: 2.75rem;
+  min-width: 0;
+  border-radius: 0.4rem;
+  font: inherit;
+}
+
+button {
+  justify-self: start;
+  border: 1px solid transparent;
+  padding: 0.5rem 0.85rem;
+  background: var(--accent);
+  color: #202515;
+  font-weight: 650;
+  cursor: pointer;
+}
+
+button.secondary, .text-button {
+  border-color: var(--border);
+  color: inherit;
+  background: transparent;
+}
+
+.text-button {
+  border-color: transparent;
+  padding-inline: 0;
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+}
+
+button:disabled, input:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+input {
+  width: 100%;
+  border: 1px solid var(--border);
+  padding: 0.5rem 0.7rem;
+  color: inherit;
+  background: #10291f;
+}
+
+:focus-visible {
+  outline: 2px solid #fff6d6;
+  outline-offset: 3px;
+}
+
+.shell {
+  display: grid;
+  gap: 1rem;
+  max-width: 58rem;
+  margin-inline: auto;
+  padding: clamp(1rem, 5vw, 3rem);
+}
+
+.brand, .intro, .muted {
+  color: var(--muted);
+}
+
+.intro {
+  max-width: 48ch;
+}
+
+.panel-grid, .lobby, .form, .panel {
+  display: grid;
+  gap: 0.875rem;
+}
+
+.panel-grid {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 21rem), 1fr));
+}
+
+.panel {
+  align-content: start;
+  min-width: 0;
+  padding: 1rem;
+  border: 1px solid var(--border);
+  border-radius: 0.65rem;
+  background: var(--panel);
+  overflow-wrap: anywhere;
+}
+
+.notice {
+  border-inline-start: 3px solid var(--accent);
+  padding-inline-start: 0.75rem;
+}
+
+.actions, .invite {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.65rem;
+}
+
+.invite {
+  justify-content: space-between;
+}
+
+.invite .room-code {
+  display: block;
+  font-size: 1.25rem;
+}
+
+.room-code, .code-input {
+  font-family: ui-monospace, monospace;
+  letter-spacing: 0.08em;
+}
+
+.code-input {
+  text-transform: uppercase;
+}
+
+.invite-link {
+  width: 100%;
+}
+
+.seat-list, .settings-summary {
+  display: grid;
+  gap: 0.5rem;
+}
+
+.seat-list {
+  padding: 0;
+  list-style: none;
+}
+
+.seat-list li, .settings-summary div {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0.3rem 0.75rem;
+}
+
+.settings-summary dd {
+  margin: 0;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}
+
+.settings-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 7rem), 1fr));
+  gap: 0.6rem;
+}
+
+.settings-fields label {
+  display: grid;
+  min-width: 0;
+  gap: 0.25rem;
 }

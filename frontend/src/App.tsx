@@ -1,0 +1,106 @@
+import type { LobbyCommandInput, RoomEntry } from '@cg-poker/shared'
+import { useCallback, useEffect, useState } from 'react'
+
+import { useLobbyConnection } from './realtime/useLobbyConnection'
+import { readRoute, roomPath } from './routes'
+import { GuestNameForm, HomeScreen } from './screens/HomeScreen'
+import { LobbyScreen } from './screens/LobbyScreen'
+import { RoomEntryScreen } from './screens/RoomEntryScreen'
+
+export function App() {
+  const { status, guest, room, send } = useLobbyConnection()
+  const [path, setPath] = useState(window.location.pathname)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const route = readRoute(path)
+  const online = status === 'online'
+  const disabled = !online || busy
+  const currentCode = room?.code
+
+  useEffect(() => {
+    function updatePath() {
+      setPath(window.location.pathname)
+      setError(null)
+    }
+    window.addEventListener('popstate', updatePath)
+    return () => window.removeEventListener('popstate', updatePath)
+  }, [])
+
+  const navigate = useCallback((next: string, replace = false) => {
+    if (window.location.pathname !== next) {
+      if (replace) window.history.replaceState(null, '', next)
+      else window.history.pushState(null, '', next)
+      setPath(next)
+    }
+    setError(null)
+  }, [])
+
+  useEffect(() => {
+    if (currentCode && path !== roomPath(currentCode)) navigate(roomPath(currentCode), true)
+  }, [currentCode, path, navigate])
+
+  async function command(input: LobbyCommandInput): Promise<boolean> {
+    setBusy(true)
+    setError(null)
+    try {
+      await send(input)
+      return true
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'The lobby request failed.')
+      return false
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const inspectRoom = useCallback(async (code: string): Promise<RoomEntry> => {
+    const result = await send({ type: 'room.inspect', code })
+    if (result.kind !== 'room-entry') throw new Error('The lobby did not return an invite.')
+    return result.entry
+  }, [send])
+
+  const title = room ? (room.stage === 'waiting' ? 'Waiting room' : 'Lobby locked') : 'CG Poker'
+
+  return (
+    <main className="shell">
+      {room && <p className="brand">CG Poker</p>}
+      <h1>{title}</h1>
+      {!room && route.kind === 'home' && <p className="intro">No-limit Texas Hold’em for 2–8 friends, played with virtual chips.</p>}
+      {!online && (
+        <p role="status" className="notice">{status === 'connecting'
+          ? 'Connecting to the lobby…'
+          : status === 'reconnecting'
+            ? 'Connection lost. Reconnecting…'
+            : 'This tab was disconnected. Reload to reconnect.'}</p>
+      )}
+      {error && <p role="alert" className="notice">{error}</p>}
+      {room ? (
+        <LobbyScreen
+          room={room} disabled={disabled}
+          onCommand={(input) => void command(input)}
+          onLeave={() => {
+            void command({ type: 'room.leave', code: room.code }).then((left) => { if (left) navigate('/', true) })
+          }}
+        />
+      ) : route.kind === 'invalid' ? (
+        <p className="notice">This room link is invalid. <a href="/">Back to rooms</a></p>
+      ) : !guest ? (
+        <>
+          {route.kind === 'room' && <p className="intro">Enter your name to join or watch room {route.code}.</p>}
+          <GuestNameForm disabled={disabled} onSubmit={(displayName) => void command({ type: 'session.bootstrap', displayName })} />
+        </>
+      ) : route.kind === 'room' ? (
+        <RoomEntryScreen
+          key={route.code} code={route.code} online={online} disabled={disabled} onInspect={inspectRoom}
+          onEnter={(role) => void command({ type: 'room.enter', code: route.code, role })}
+        />
+      ) : (
+        <HomeScreen
+          displayName={guest.displayName} disabled={disabled}
+          onCreate={() => void command({ type: 'room.create' })}
+          onOpenRoom={(code) => navigate(roomPath(code))}
+        />
+      )}
+    </main>
+  )
+}

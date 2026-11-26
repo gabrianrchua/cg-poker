@@ -1,5 +1,7 @@
 import { z } from 'zod'
 
+export * from './lobby.js'
+
 export const HealthResponseSchema = z.strictObject({
   status: z.literal('ok'),
 })
