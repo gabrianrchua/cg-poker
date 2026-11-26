@@ -1,0 +1,39 @@
+:root {
+  font-family: system-ui, sans-serif;
+  color: #f6f7f2;
+  background: #112c25;
+  font-synthesis: none;
+}
+
+body {
+  margin: 0;
+}
+
+.home {
+  box-sizing: border-box;
+  display: grid;
+  align-content: center;
+  min-height: 100svh;
+  max-width: 52rem;
+  margin-inline: auto;
+  padding: 3rem clamp(1.5rem, 5vw, 4rem);
+}
+
+.home h1 {
+  margin: 0 0 1rem;
+  font-size: clamp(2.75rem, 9vw, 5rem);
+  line-height: 1;
+}
+
+.home p {
+  max-width: 36ch;
+  margin: 0;
+  font-size: clamp(1.1rem, 3vw, 1.4rem);
+  line-height: 1.5;
+}
+
+.home .home-status {
+  margin-top: 1.5rem;
+  color: #b5d2c3;
+  font-size: 1rem;
+}

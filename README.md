@@ -24,4 +24,33 @@ Use the room link or code and choose **Watch**. You can follow the live board, c
 
 The first release covers human players, live spectating, and an entire match from the first deal to a winner. Bots, taking over a bot’s seat, and joining an in-progress match as a new player are ideas for later.
 
-The game is in the planning stage. See [PLAN.md](PLAN.md) for the architecture and build sequence.
+The workspace currently serves a starter homepage and a health endpoint. See [PLAN.md](PLAN.md) for the architecture and build sequence.
+
+## Local development
+
+Use Node 24 and npm 11. From the repository root, install from the lockfile and start the development servers.
+
+```sh
+npm ci
+npm run dev
+```
+
+Open `http://127.0.0.1:5173`. Vite forwards `/api` and `/socket.io` to the backend on port 3000.
+
+To serve the production build from a single Node process, run the following commands and open `http://127.0.0.1:3000`.
+
+```sh
+npm run build
+npm start
+```
+
+Set `HOST` and `PORT` to change the backend’s listen address and port. The health endpoint is `/api/health` in both modes.
+
+```sh
+npm run typecheck
+npm test
+npx playwright install chromium
+npm run test:e2e
+```
+
+Playwright starts both modes and checks the homepage, health endpoint, and WebSocket connection. It needs ports 3000, 3001, and 5173 free.
