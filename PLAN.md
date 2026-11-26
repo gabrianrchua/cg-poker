@@ -1,0 +1,63 @@
+# CG Poker implementation plan
+
+## Scope and decisions
+
+The MVP uses one browser per player, digital cards and chips, and no-limit Texas Hold’em for 2–8 players. Players are eliminated after a hand if their stack is zero. Short stacks may post partial blinds or go all-in. Spectating is part of the initial release. Chips only exist in the current match and have no real-world value. The build starts with a human-only, single-table match, with seating closed once play begins.
+
+The following are proposed MVP defaults. [README.md](README.md) describes the player experience using these defaults.
+
+| Decision | Proposed behavior |
+| --- | --- |
+| Room access | Unlisted rooms with a shareable link and human-readable code. Guests use display names. Anyone with the invite can watch live. |
+| Lobby | The host enters the agreed settings. Connected seated players confirm before the host starts. A settings or roster change resets confirmation. If the host leaves permanently before the deal, host duties pass to the longest-seated remaining player. |
+| Match settings | Equal starting stacks and fixed blinds, with suggested values of 1,000 chips and blinds of 5/10. The group can change these before the deal. There are no antes, escalating blinds, rebuys, or persistent balances. |
+| Between hands | Stop at the result so players can see each payout. Any connected player still in the match can deal the next hand. Stop automatically when one player remains. A fresh match starts in a fresh room. |
+| Connection loss | Reserve the seat for 60 seconds from disconnect. If action reaches a disconnected player, wait up to the remaining grace period. Once it expires, check if legal or fold whenever they would act. Apply the withdrawal at the next hand boundary, or immediately in the lobby or between hands. An active grace period for a remaining player holds the next deal. Connected players have no turn clock. |
+| Leaving | Confirm voluntary departures. Withdraw a player immediately in the lobby or between hands. During a hand, resolve their remaining turns by checking if legal or folding. All-in hands stay eligible for payout. Settle the hand, then move the departing player’s remaining chips, including any winnings, to a retired total. Distinguish withdrawals from bust-outs. With one player left, award the match to that player. With none, close the match without a winner. |
+| Showdown | Reveal all live hands once betting has finished and an all-in forces a runout, or at a contested river showdown. Keep folded cards and the cards of an uncontested winner private. Automatic reveal at a contested showdown is a house rule. [Poker Tournament Directors Association rules](https://www.pokertda.com/view-poker-tda-rules/) |
+
+## Architecture
+
+Use an npm TypeScript workspace with `frontend`, `backend`, and `shared` packages. A responsive React/Vite client uses Socket.IO to connect to one authoritative Node process. Express serves the production client, `/api/health`, and the Socket.IO connection on one origin. Vite proxies `/api` and `/socket.io` in development. The MVP keeps rooms and sessions in memory. A restart ends active matches. A room expires after 15 minutes without a connected seated player. Spectators alone do not keep the room alive.
+
+| Component | Responsibility |
+| --- | --- |
+| `shared` | Strict Zod schemas and TypeScript types for guest entry, commands, acknowledgements, errors, and public and private snapshots. |
+| `backend/src/game-engine` | Pure poker rules for decks, blinds, streets, legal betting, hand comparison, and settlement. Accept a deck or shuffle input and explicit actions. The runtime supplies a fresh server-side shuffle. Tests inject known decks. |
+| `backend/src/room-service` | Guest identities, stable seat IDs, host permissions, readiness, match settings, chip stacks between hands, departures, and match results. Own the phases `waiting`, `playing`, `between-hands`, and `finished`. |
+| `backend/src/realtime` | Authenticate sessions, validate commands, serialize room mutations and timeouts, and publish committed snapshots. Use command IDs to deduplicate mutations, and hand and turn IDs to reject stale bets. Keep timeout handling outside the engine and send automatic actions through the same engine validation. |
+| `backend/src/room-service/views.ts` | Build the public table state, then attach private state only for the authenticated player who owns a seat. Public fields include the board, blinds, stacks, contributions, action, pot breakdown, results, and cards explicitly revealed by the game. The private view includes the player’s own cards and legal actions. Deck order and reconnect credentials stay out of every snapshot. |
+| `frontend/src/realtime` | Own the connection, reconnect credential, pending commands, and snapshot ordering. Keep the table in sync across refreshes. Submit server-provided actions and bet or raise amounts. The server supplies the legal range and validates the chosen amount. |
+| `frontend/src/screens` | Render room creation and entry, the waiting room, the table, hand results, and the finished match. The playing and watching views use the same public table components. |
+
+Use integer chips with bounded settings and a bounded total chip supply. Check that stacks, committed chips, and retired chips add up to the starting supply. Track street commitments separately from total hand commitments so betting limits and side pots are derived from the correct amounts. Emit snapshots per recipient after a commit and omit private state from logs. A change to spectator count may advance the snapshot revision without changing whose turn it is.
+
+## What to reuse from `../cg-filipino-mahjong`
+
+| Reuse candidate | Poker adaptation |
+| --- | --- |
+| Workspace manifests, TypeScript config, `frontend/vite.config.ts`, and `vitest.config.ts` | Use the workspace and build order as a template. Rename the packages and select only Poker’s dependencies. |
+| `backend/src/server.ts` and `backend/src/index.ts` | Adapt the Express and Socket.IO setup, health route, SPA fallback, and graceful shutdown. |
+| `shared/src/` and `backend/src/realtime/coordinator.ts` | Adapt the schema layout, acknowledgement format, per-room command queue, and duplicate command handling. Write new poker commands and account for variable wager sizes. |
+| `backend/src/room-service/views.ts` and `frontend/src/realtime/RealtimeProvider.tsx` | Adapt recipient projection, snapshot ordering, and reconnect patterns. Define fresh poker views and use a Poker-specific credential storage key. |
+| `frontend/src/components/GuestNameForm.tsx`, `ShareRoomLink.tsx`, and `RoomCodeBadge.tsx` | Adapt guest entry and room sharing. Build the seat layout, card display, and betting controls for Poker. |
+| `e2e/spectator.spec.ts` and `e2e/support/` | Reuse the independent browser contexts, snapshot inspection, and deterministic server fixture pattern. The Poker fixture supplies a known deck. |
+
+The mahjong engine, fixed four-seat model, collective votes, and bot takeover policy stay in the sibling project. Keep Poker self-contained so a fresh checkout can build without the sibling directory.
+
+## Build sequence
+
+- [ ] **01. Scaffold the workspace.** Create the three packages and `e2e/`, a minimal responsive homepage, and an Express health endpoint. Wire up the dev proxy, build and start scripts, type checking, and the test runners. Done when a fresh checkout installs from the lockfile, builds, and serves the homepage and `/api/health` in dev and production.
+- [ ] **02. Set up a shareable lobby.** Add strict contracts, guest sessions, room creation and invite lookup, seats and spectators, settings, and ready confirmation. Done when two browsers can take seats and confirm the same settings, and the lobby only gives the host permission to start when everyone is ready. A third browser can follow the lobby without taking a seat.
+- [ ] **03. Deal cards and assign blinds.** Create a standard 52-card deck, inject shuffling, model stable clockwise seat order, and deal hole cards and the flop, turn, and river with burns. Implement the dead-button convention, short blinds, and the transition to heads-up blinds and turn order. Done when known decks and sparse seat layouts produce the expected cards and positions. [Poker Tournament Directors Association rules](https://www.pokertda.com/view-poker-tda-rules/)
+- [ ] **04. Implement betting and street changes.** Add checks, bets, calls, raises, folds, and all-ins, with legal wager bounds and fixed turn order. Handle minimum full raises, short and cumulative all-ins, the big blind’s preflop option, and automatic runout when betting is complete. Done when tests cover legal and rejected actions and verify rejected bets leave chips and the turn intact. [Poker Tournament Directors Association rules](https://www.pokertda.com/view-poker-tda-rules/)
+- [ ] **05. Rank hands and award pots.** Compare best five-card hands, including ace-low straights, kickers, and ties played from the board. Return unmatched bets, compute main and side pots from contributions, include folded contributions without making folded seats eligible, and split each pot separately. Allocate odd chips clockwise among tied winners starting left of the button. Done when fixtures cover fold wins, ties, side pots, and chip conservation. [Poker Tournament Directors Association rules](https://www.pokertda.com/view-poker-tda-rules/)
+- [ ] **06. Connect decisions and views to multiplayer.** Wire the engine into room commands and recipient snapshots. Guard against stale turns, duplicate submissions, and out-of-order updates. Add the public table view and a private card and action area for the player who controls a seat. Done when two isolated browsers can finish a hand and a third can follow the public action live. Assert privacy on the wire, including before reveal, after folds, and on reconnect.
+- [ ] **07. Finish the match lifecycle.** Carry stacks over, allow the next deal after settlement, convert busted players to spectators, and announce the final winner. Implement reconnect grace, voluntary departure, chip retirement, and room expiry. Done when deterministic tests cover a short stack surviving, a bust-out watching the next hand, a returning player reclaiming their seat, and timeouts and departures producing the documented payouts and final state.
+- [ ] **08. Verify the release flow.** Test a full 2-player match, a multiway side pot, and an 8-seat room. Check mobile and desktop layouts, keyboard access, readable card labels and payouts, and the experience on a second device. Smoke-test a single deployed instance and a direct room link with HTTPS and WebSocket upgrades. Done when a group can create, play, finish, and watch from distinct browser sessions.
+
+## After the MVP
+
+- **Bots.** Give a bot the information a player is allowed to see, and submit its decisions through the same legal action path.
+- **Bot takeover.** Transfer control between hands and preserve the bot seat’s stack. Send private state to the new player only after the transfer commits.
+- **Late seating.** First decide how a new stack enters an elimination match and how to handle blinds and eligibility. Then add seating at a hand boundary.
