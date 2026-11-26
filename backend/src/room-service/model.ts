@@ -1,4 +1,7 @@
-import { MIN_PLAYERS, type LobbyAcknowledgement, type MatchSettings, type PlayingTable, type RoomEntry } from '@cg-poker/shared'
+import {
+  MIN_PLAYERS, type LobbyAcknowledgement, type MatchExit, type MatchOutcome, type MatchSettings,
+  type PlayingTable, type RoomEntry, type WithdrawalReason,
+} from '@cg-poker/shared'
 
 import type { HandSettlement, HandState } from '../game-engine/index.js'
 
@@ -15,6 +18,8 @@ export interface Seat {
   readonly seatId: number
   readonly guest: Guest
   ready: boolean
+  reconnectUntil: number | null
+  withdrawal: WithdrawalReason | null
 }
 
 export interface RoomHand {
@@ -26,11 +31,18 @@ export interface RoomHand {
   readonly settlement: HandSettlement | null
 }
 
+export interface RoomMatch {
+  readonly totalChips: number
+  readonly exits: MatchExit[]
+  hand: RoomHand
+  outcome: MatchOutcome | null
+}
+
 export interface Room {
   readonly code: string
   readonly seats: Seat[]
   readonly spectators: Set<Guest>
-  hand: RoomHand | undefined
+  match: RoomMatch | undefined
   settings: MatchSettings
   revision: number
   lobbyVersion: number
@@ -39,17 +51,26 @@ export interface Room {
 
 // Seats are stored in join order, with stable IDs for their position at the table.
 export function findSeat(room: Room, guest: Guest): Seat | undefined {
-  return room.seats.find((seat) => seat.guest === guest)
+  return room.seats.find((seat) => seat.guest === guest && seat.withdrawal === null)
 }
 
 export function canStart(room: Room, guest: Guest): boolean {
-  return room.hand === undefined
+  return room.match === undefined
     && room.seats[0]?.guest === guest
     && room.seats.length >= MIN_PLAYERS
     && room.seats.every((seat) => seat.ready && seat.guest.connectionId !== undefined)
 }
 
 export function roomStage(room: Room): RoomEntry['stage'] {
-  if (!room.hand) return 'waiting'
-  return room.hand.settlement ? 'between-hands' : 'playing'
+  if (!room.match) return 'waiting'
+  if (room.match.outcome) return 'finished'
+  return room.match.hand.settlement ? 'between-hands' : 'playing'
+}
+
+export function canDealNext(room: Room): boolean {
+  return roomStage(room) === 'between-hands' && room.seats.every(({ guest }) => guest.connectionId !== undefined)
+}
+
+export function retiredChips(match: RoomMatch): number {
+  return match.exits.reduce((total, exit) => total + exit.retiredChips, 0)
 }

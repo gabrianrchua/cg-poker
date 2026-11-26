@@ -250,7 +250,7 @@ test('Socket.IO hides the cards of an uncontested winner from current and late s
     const actor = players[initial.table.turn.seatId]!
     const { code } = initial
 
-    expect(await actor.command({ type: 'room.leave', code })).toMatchObject({ ok: false, code: 'hand-in-progress' })
+    expect(await actor.command({ type: 'table.deal-next', code, handId: initial.table.handId })).toMatchObject({ ok: false, code: 'hand-in-progress' })
     expect((await actor.command({ type: 'table.act', ...turnTarget(initial), action: { kind: 'fold' } })).ok).toBe(true)
     await watcher.poll()
     const result = watcher.view()

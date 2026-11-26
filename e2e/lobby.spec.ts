@@ -5,7 +5,7 @@ async function continueAs(page: Page, displayName: string) {
   await page.getByRole('button', { name: 'Continue as guest' }).click()
 }
 
-test('two players confirm settings and complete a hand while a third browser watches', async ({ browser, baseURL }) => {
+test('two players deal again and finish the match while a third browser watches', async ({ browser, baseURL }) => {
   const contexts = await Promise.all([
     browser.newContext({ baseURL }),
     browser.newContext({ baseURL }),
@@ -86,6 +86,18 @@ test('two players confirm settings and complete a hand while a third browser wat
       await expect(page.getByRole('list', { name: 'Revealed hands' })).toHaveCount(0)
     }
     expect(await watcher.evaluate(() => document.documentElement.scrollWidth)).toBe(320)
+
+    await expect(watcher.getByRole('button', { name: 'Deal next hand' })).toHaveCount(0)
+    await bigBlind.getByRole('button', { name: 'Deal next hand' }).click()
+    await expect(watcher.getByRole('heading', { name: 'Hand 2 · Preflop' })).toBeVisible()
+    bigBlind.once('dialog', (dialog) => dialog.accept())
+    await bigBlind.getByRole('button', { name: 'Leave room' }).click()
+    await expect(bigBlind).toHaveURL('/')
+    for (const page of [button, watcher]) {
+      await expect(page.getByRole('heading', { name: 'Match complete' })).toBeVisible()
+      await expect(page.getByText(/wins the match!/u)).toBeVisible()
+      await expect(page.getByRole('button', { name: 'Deal next hand' })).toHaveCount(0)
+    }
   } finally {
     await Promise.all(contexts.map((context) => context.close()))
   }

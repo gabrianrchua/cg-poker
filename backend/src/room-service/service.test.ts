@@ -1,15 +1,18 @@
 import { randomUUID } from 'node:crypto'
 
-import { LobbyCommandSchema, RoomSnapshotSchema, type LobbyCommandInput, type RoomSnapshot } from '@cg-poker/shared'
+import {
+  LobbyCommandSchema, RoomSnapshotSchema, type BettingAction, type LobbyCommandInput, type RoomSnapshot,
+} from '@cg-poker/shared'
 import { afterEach, expect, test, vi } from 'vitest'
 
+import { createDeck } from '../game-engine/index.js'
 import { LobbyService } from './service.js'
 
-function createLobby() {
+function createLobby(dealDeck = createDeck) {
   const snapshots = new Map<string, RoomSnapshot | null>()
   const lobby = new LobbyService((connection, snapshot) => {
     snapshots.set(connection, RoomSnapshotSchema.nullable().parse(snapshot))
-  })
+  }, dealDeck, () => 0)
 
   function send(connection: string, input: LobbyCommandInput, commandId = randomUUID()) {
     const command = LobbyCommandSchema.parse({ ...input, commandId })
@@ -29,6 +32,55 @@ function createLobby() {
   }
 
   return { lobby, snapshots, send, guest, view }
+}
+
+function createMatch(seatCount: number, dealDeck?: typeof createDeck) {
+  const fixture = createLobby(dealDeck)
+  const { lobby, guest, send, view } = fixture
+  const seats = Array.from({ length: seatCount }, (_, seatId) => `player-${seatId}`)
+  const credentials = seats.map((name) => guest(name))
+  guest('watcher')
+  send(seats[0]!, { type: 'room.create' })
+  const { code } = view(seats[0])
+  for (const connection of seats.slice(1)) send(connection, { type: 'room.enter', code, role: 'player' })
+  send('watcher', { type: 'room.enter', code, role: 'spectator' })
+  const target = { code, lobbyVersion: view('watcher').lobbyVersion }
+  const settings = { startingStack: 100, smallBlind: 5, bigBlind: 10 }
+  send(seats[0]!, { type: 'room.settings', ...target, settings })
+  const changed = { code, lobbyVersion: view('watcher').lobbyVersion }
+  for (const connection of seats) expect(send(connection, { type: 'room.ready', ...changed, ready: true }).ok).toBe(true)
+  expect(send(seats[0]!, { type: 'room.start', ...changed }).ok).toBe(true)
+
+  function table(connection = 'watcher') {
+    const room = view(connection)
+    if (room.stage === 'waiting') throw new Error('Expected a match.')
+    const stacks = room.table.players.reduce((total, player) => total + player.stack, 0)
+    const committed = room.stage === 'playing' ? room.table.committedChips : 0
+    expect(stacks + committed + room.match.retiredChips).toBe(room.match.totalChips)
+    return room
+  }
+
+  function turn() {
+    const room = table()
+    if (room.stage !== 'playing') throw new Error('Expected a betting turn.')
+    return { handId: room.table.handId, ...room.table.turn }
+  }
+
+  function act(seatId: number, action: BettingAction, connection = seats[seatId]!) {
+    const { handId, turnId, seatId: actor } = turn()
+    expect(actor).toBe(seatId)
+    expect(send(connection, { type: 'table.act', code, handId, turnId, action })).toMatchObject({ ok: true })
+  }
+
+  function checkDown() {
+    while (table().stage === 'playing') act(turn().seatId, { kind: 'check' })
+  }
+
+  function next(connection: string) {
+    return send(connection, { type: 'table.deal-next', code, handId: table().table.handId })
+  }
+
+  return { ...fixture, lobby, code, seats, credentials, table, turn, act, checkDown, next }
 }
 
 afterEach(() => vi.useRealTimers())
@@ -146,6 +198,198 @@ test('a seat can reconnect during its grace period, and spectators alone do not 
     expect(lobby.connect('too-late', credential).guest).toBeNull()
     lobby.disconnect('player')
     vi.advanceTimersByTime(15 * 60_000)
+    expect(snapshots.get('watcher')).toBeNull()
+    expect(send('watcher', { type: 'room.inspect', code })).toMatchObject({ ok: false, code: 'not-found' })
+  } finally {
+    lobby.dispose()
+  }
+})
+
+test('carries stacks and blinds across hands, lets a short stack survive, and sends bust-outs to the rail', () => {
+  const deck = createDeck()
+  const ace = deck.find((card) => card.rank === 14 && card.suit === 'clubs')!
+  let deals = 0
+  const { lobby, send, code, table, turn, act, checkDown, next } = createMatch(3, () => {
+    deals++
+    return deals === 4 ? [deck[0]!, ace, ...deck.slice(1).filter((card) => card !== ace)] : deck
+  })
+  try {
+    act(0, { kind: 'raise', to: 97 })
+    act(1, { kind: 'call' })
+    act(2, { kind: 'fold' })
+    checkDown()
+    expect(table().table.players.map(({ stack }) => stack)).toEqual([207, 3, 90])
+    expect(table()).toMatchObject({ stage: 'between-hands', canDealNext: true })
+
+    expect(next('player-2').ok).toBe(true)
+    expect(table().table.positions).toEqual({ buttonSeatId: 1, smallBlindSeatId: 2, bigBlindSeatId: 0 })
+    act(1, { kind: 'all-in' })
+    act(2, { kind: 'fold' })
+    expect(table().table.players.map(({ stack }) => stack)).toEqual([206, 9, 85])
+    expect(table('player-1').self).toMatchObject({ role: 'player', seatId: 1 })
+
+    const dealId = randomUUID()
+    const dealThird = { type: 'table.deal-next', code, handId: 2 } as const
+    expect(send('player-2', dealThird, dealId).ok).toBe(true)
+    expect(send('player-2', dealThird, dealId).ok).toBe(true)
+    expect(send('player-0', dealThird)).toMatchObject({ ok: false, code: 'stale-hand' })
+    expect(table().table.positions).toEqual({ buttonSeatId: 2, smallBlindSeatId: 0, bigBlindSeatId: 1 })
+    const thirdTurn = turn()
+    expect(thirdTurn.handId).toBe(3)
+    act(2, { kind: 'call' })
+    act(0, { kind: 'call' })
+    checkDown()
+    expect(table().table.players.map(({ stack }) => stack)).toEqual([196, 0, 104])
+    expect(table('player-1')).toMatchObject({
+      self: { role: 'spectator' },
+      match: { retiredChips: 0, exits: [{ seatId: 1, reason: 'busted', retiredChips: 0 }] },
+    })
+    expect(table('player-1').self).toEqual({ role: 'spectator' })
+    expect(next('player-1')).toMatchObject({ ok: false, code: 'player-required' })
+
+    expect(next('player-2').ok).toBe(true)
+    expect(table('player-1')).toMatchObject({
+      stage: 'playing', self: { role: 'spectator' },
+      table: { handId: 4, positions: { buttonSeatId: 0, smallBlindSeatId: 0, bigBlindSeatId: 2 } },
+    })
+    expect(table().table.players.map(({ seatId }) => seatId)).toEqual([0, 2])
+    expect(send('player-2', {
+      type: 'table.act', code, handId: thirdTurn.handId, turnId: thirdTurn.turnId, action: { kind: 'fold' },
+    })).toMatchObject({ ok: false, code: 'stale-turn' })
+    act(0, { kind: 'all-in' })
+    act(2, { kind: 'call' })
+    expect(table()).toMatchObject({ stage: 'finished', outcome: { kind: 'winner', seatId: 0 } })
+    expect(table().table.players.map(({ stack }) => stack)).toEqual([300, 0])
+    expect(next('player-0')).toMatchObject({ ok: false, code: 'match-finished' })
+    expect(send('player-0', { type: 'room.leave', code }).ok).toBe(true)
+    expect(table()).toMatchObject({ stage: 'finished', outcome: { kind: 'winner', seatId: 0 }, match: { retiredChips: 0 } })
+    expect(deals).toBe(4)
+  } finally {
+    lobby.dispose()
+  }
+})
+
+test('restores an acting seat during grace, then checks and folds automatically on later expiry', () => {
+  vi.useFakeTimers()
+  const { lobby, code, send, credentials, table, turn, act } = createMatch(2)
+  try {
+    const prior = table('player-0').self
+    const initial = turn()
+    vi.advanceTimersByTime(120_000)
+    expect(turn()).toEqual(initial)
+    const reconnectUntil = Date.now() + 60_000
+    lobby.disconnect('player-0')
+    expect(table().table.players[0]).toMatchObject({ connected: false, reconnectUntil })
+    vi.advanceTimersByTime(59_000)
+    expect(turn()).toEqual(initial)
+    expect(lobby.connect('restored', credentials[0]).guest).toEqual({ displayName: 'player-0' })
+    expect(table('restored').self).toEqual(prior)
+    expect(table().table.players[0]).toMatchObject({ connected: true, reconnectUntil: null })
+    expect(send('player-0', {
+      type: 'table.act', code, handId: initial.handId, turnId: initial.turnId, action: { kind: 'fold' },
+    })).toMatchObject({ ok: false, code: 'guest-required' })
+    act(0, { kind: 'call' }, 'restored')
+
+    lobby.disconnect('player-1')
+    vi.advanceTimersByTime(60_000)
+    expect(lobby.connect('late', credentials[1]).guest).toBeNull()
+    expect(table()).toMatchObject({
+      stage: 'playing', match: { retiredChips: 0 },
+      table: {
+        street: 'flop',
+        turn: { seatId: 0, turnId: 4 },
+        lastAction: { seatId: 1, action: { kind: 'check' }, automatic: 'timeout' },
+        players: [{ withdrawal: null }, { withdrawal: 'timeout' }],
+      },
+    })
+    act(0, { kind: 'bet', to: 10 }, 'restored')
+    expect(table()).toMatchObject({
+      stage: 'finished', outcome: { kind: 'winner', seatId: 0 },
+      match: { retiredChips: 90, exits: [{ seatId: 1, reason: 'timeout', retiredChips: 90 }] },
+      table: {
+        lastAction: { seatId: 1, action: { kind: 'fold' }, automatic: 'timeout' },
+        pots: [{ chips: 20, awards: [{ seatId: 0, chips: 20 }] }],
+        refund: { seatId: 0, chips: 10 },
+      },
+    })
+  } finally {
+    lobby.dispose()
+  }
+})
+
+test('holds the next deal until a disconnected player’s original reservation expires', () => {
+  vi.useFakeTimers()
+  const { lobby, table, act, next } = createMatch(3)
+  try {
+    act(0, { kind: 'fold' })
+    lobby.disconnect('player-0')
+    vi.advanceTimersByTime(55_000)
+    act(1, { kind: 'fold' })
+    expect(table()).toMatchObject({ stage: 'between-hands', canDealNext: false, match: { retiredChips: 0 } })
+    expect(next('player-2')).toMatchObject({ ok: false, code: 'reconnect-pending' })
+    vi.advanceTimersByTime(5_000)
+    expect(table()).toMatchObject({
+      stage: 'between-hands', canDealNext: true,
+      match: { retiredChips: 100, exits: [{ seatId: 0, reason: 'timeout', retiredChips: 100 }] },
+    })
+    expect(next('player-2').ok).toBe(true)
+    expect(table().table.players.map(({ seatId }) => seatId)).toEqual([1, 2])
+  } finally {
+    lobby.dispose()
+  }
+})
+
+test('keeps an all-in departure eligible for its payout and retires the winnings at the hand boundary', () => {
+  const { lobby, code, snapshots, send, table, act } = createMatch(3)
+  try {
+    act(0, { kind: 'all-in' })
+    expect(send('player-0', { type: 'room.leave', code }).ok).toBe(true)
+    expect(snapshots.get('player-0')).toBeNull()
+    expect(table().table.players[0]).toMatchObject({ withdrawal: 'left', folded: false, committedThisHand: 100 })
+    expect(send('player-0', { type: 'room.enter', code, role: 'spectator' }).ok).toBe(true)
+    expect(table('player-0').self).toEqual({ role: 'spectator' })
+    act(1, { kind: 'call' })
+    act(2, { kind: 'fold' })
+    expect(table()).toMatchObject({
+      stage: 'finished', outcome: { kind: 'winner', seatId: 2 },
+      match: {
+        retiredChips: 210,
+        exits: [
+          { seatId: 0, reason: 'left', retiredChips: 210 },
+          { seatId: 1, reason: 'busted', retiredChips: 0 },
+        ],
+      },
+      table: {
+        result: { kind: 'showdown' },
+        pots: [{ chips: 210, awards: [{ seatId: 0, chips: 210 }] }],
+      },
+    })
+    expect(table('player-0').self).toEqual({ role: 'spectator' })
+    expect(table('player-1').self).toEqual({ role: 'spectator' })
+  } finally {
+    lobby.dispose()
+  }
+})
+
+test('withdraws immediately between hands and closes a match whose seats expire together', () => {
+  vi.useFakeTimers()
+  const { lobby, code, send, snapshots, table, act, next } = createMatch(3)
+  try {
+    act(0, { kind: 'fold' })
+    act(1, { kind: 'fold' })
+    expect(send('player-0', { type: 'room.leave', code }).ok).toBe(true)
+    expect(table()).toMatchObject({
+      stage: 'between-hands', canDealNext: true,
+      match: { retiredChips: 100, exits: [{ seatId: 0, reason: 'left', retiredChips: 100 }] },
+    })
+    expect(next('player-1').ok).toBe(true)
+    lobby.disconnect('player-1')
+    lobby.disconnect('player-2')
+    vi.advanceTimersByTime(60_000)
+    expect(table()).toMatchObject({ stage: 'finished', outcome: { kind: 'closed' }, match: { retiredChips: 300 } })
+    vi.advanceTimersByTime(14 * 60_000 - 1)
+    expect(table().stage).toBe('finished')
+    vi.advanceTimersByTime(1)
     expect(snapshots.get('watcher')).toBeNull()
     expect(send('watcher', { type: 'room.inspect', code })).toMatchObject({ ok: false, code: 'not-found' })
   } finally {

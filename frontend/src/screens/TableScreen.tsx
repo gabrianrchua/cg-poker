@@ -22,6 +22,7 @@ const rankNames = {
   'four-of-a-kind': 'Four of a kind',
   'straight-flush': 'Straight flush',
 } as const
+const exitLabels = { busted: 'Out of chips', left: 'Withdrew', timeout: 'Reconnect window expired' } as const
 
 function CardRow({ cards, slots = cards.length }: { cards: readonly Card[]; slots?: number }) {
   return (
@@ -143,6 +144,9 @@ export function TableScreen({ room, disabled, onCommand, onLeave }: {
   const acting = turn !== null && own?.seatId === turn.seatId
   const { buttonSeatId, smallBlindSeatId, bigBlindSeatId } = table.positions
   const name = (seatId: number) => table.players.find((player) => player.seatId === seatId)?.displayName ?? `Seat ${seatId + 1}`
+  const awaitingTurn = turn && table.players.find((player) => player.seatId === turn.seatId && player.reconnectUntil !== null)
+  const awaitingDeal = room.stage === 'between-hands' && !room.canDealNext
+  const exits = new Map(room.match.exits.map((exit) => [exit.seatId, exit]))
 
   function act(action: BettingAction) {
     if (!turn || !acting || disabled) return
@@ -150,11 +154,20 @@ export function TableScreen({ room, disabled, onCommand, onLeave }: {
   }
 
   function leave() {
-    if (!own || window.confirm('Leave this room and give up your seat?')) onLeave()
+    const message = room.stage === 'playing'
+      ? 'Leave the table? The game will check or fold for you and retire your remaining chips after this hand.'
+      : room.stage === 'between-hands' ? 'Leave the match and retire your chips?' : 'Leave this room?'
+    if (!own || window.confirm(message)) onLeave()
   }
 
   return (
     <div className="poker-table">
+      {room.stage === 'finished' && (
+        <section className="panel notice" aria-labelledby="match-result-heading">
+          <h2 id="match-result-heading">Match complete</h2>
+          <p role="status">{room.outcome.kind === 'winner' ? `${name(room.outcome.seatId)} wins the match!` : 'The match ended without a winner.'}</p>
+        </section>
+      )}
       <section className="panel board-panel" aria-labelledby="board-heading">
         <div className="table-meta">
           <h2 id="board-heading">Hand {table.handId} <span className="muted">· {streets[table.street]}</span></h2>
@@ -167,10 +180,23 @@ export function TableScreen({ room, disabled, onCommand, onLeave }: {
           {room.stage === 'playing' && <strong>Pot · {chips.format(room.table.committedChips)} chips</strong>}
           <span className="muted">{room.spectatorCount} {room.spectatorCount === 1 ? 'spectator' : 'spectators'}{own ? '' : ' · You’re watching'}</span>
         </div>
-        <p role="status">{turn ? (acting ? 'Your turn' : `${name(turn.seatId)} to act`) : 'Hand complete'}</p>
-        {table.lastAction && <p className="muted">{name(table.lastAction.seatId)} {actionSummary(table.lastAction)}.</p>}
+        <p role="status">{awaitingTurn ? `Waiting for ${awaitingTurn.displayName} to reconnect`
+          : turn ? (acting ? 'Your turn' : `${name(turn.seatId)} to act`) : 'Hand complete'}</p>
+        {table.lastAction && (
+          <p className="muted">{name(table.lastAction.seatId)} {actionSummary(table.lastAction)}{table.lastAction.automatic ? ' automatically' : ''}.</p>
+        )}
       </section>
-      {room.stage === 'between-hands' && <HandResult table={room.table} name={name} />}
+      {room.stage !== 'playing' && <HandResult table={room.table} name={name} />}
+      {room.stage === 'between-hands' && (
+        <section className="panel" aria-label="Next hand">
+          {awaitingDeal && <p role="status">Waiting for disconnected players to reconnect before the next deal.</p>}
+          {own ? (
+            <button type="button" disabled={disabled || awaitingDeal}
+              onClick={() => onCommand({ type: 'table.deal-next', code: room.code, handId: table.handId })}
+            >Deal next hand</button>
+          ) : !awaitingDeal && <p role="status">Waiting for the next hand.</p>}
+        </section>
+      )}
       {own && (
         <section className="panel private-hand" aria-labelledby="private-hand-heading">
           <h2 id="private-hand-heading">Your cards</h2>
@@ -194,7 +220,9 @@ export function TableScreen({ room, disabled, onCommand, onLeave }: {
                 {player.seatId === smallBlindSeatId && <span>Small blind</span>}
                 {player.seatId === bigBlindSeatId && <span>Big blind</span>}
                 {player.folded && <span>Folded</span>}
-                {!player.connected && <span>Disconnected</span>}
+                {player.reconnectUntil !== null && <span>Disconnected</span>}
+                {player.withdrawal && <span>Leaving after this hand</span>}
+                {exits.has(player.seatId) && <span>{exitLabels[exits.get(player.seatId)!.reason]}</span>}
                 {turn && player.stack === 0 && !player.folded && <span>All in</span>}
                 {turn && turn.seatId === player.seatId && <span>To act</span>}
               </div>
@@ -203,8 +231,21 @@ export function TableScreen({ room, disabled, onCommand, onLeave }: {
           ))}
         </ul>
       </section>
+      {room.match.exits.length > 0 && (
+        <section className="panel" aria-labelledby="match-exits-heading">
+          <h2 id="match-exits-heading">Departures</h2>
+          <ul className="seat-list">
+            {room.match.exits.map((exit) => (
+              <li key={exit.seatId}>
+                <strong>{exit.displayName}</strong>
+                <span className="muted">{exitLabels[exit.reason]}{exit.retiredChips > 0 ? ` · ${chips.format(exit.retiredChips)} chips retired` : ''}</span>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
       <RoomInvite key={room.code} code={room.code} />
-      {(!own || room.stage === 'between-hands') && <button type="button" className="text-button" disabled={disabled} onClick={leave}>Leave room</button>}
+      <button type="button" className="text-button" disabled={disabled} onClick={leave}>Leave room</button>
     </div>
   )
 }

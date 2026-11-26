@@ -1,33 +1,34 @@
 import type { RoomEntry, RoomSnapshot, SettledTable } from '@cg-poker/shared'
 
 import { getLegalActions } from '../game-engine/index.js'
-import { canStart, findSeat, roomStage, type Guest, type Room } from './model.js'
+import { canDealNext, canStart, findSeat, retiredChips, roomStage, type Guest, type Room } from './model.js'
 
 export function projectRoomEntry(room: Room): RoomEntry {
-  return { code: room.code, stage: roomStage(room), playerCount: room.seats.length }
+  return { code: room.code, stage: roomStage(room), playerCount: room.seats.filter((seat) => !seat.withdrawal).length }
 }
 
 export function projectRoom(room: Room, guest: Guest): RoomSnapshot {
   const seat = findSeat(room, guest)
-  const host = room.seats[0]?.guest
+  const seated = room.seats.filter((seat) => !seat.withdrawal)
+  const host = seated[0]
 
   const common = {
     code: room.code,
     revision: room.revision,
     lobbyVersion: room.lobbyVersion,
     settings: { ...room.settings },
-    seats: room.seats.map(({ seatId, guest, ready }) => ({
-      seatId,
-      displayName: guest.displayName,
-      host: guest === host,
-      connected: guest.connectionId !== undefined,
-      ready,
+    seats: seated.map((player) => ({
+      seatId: player.seatId,
+      displayName: player.guest.displayName,
+      host: player === host,
+      connected: player.guest.connectionId !== undefined,
+      ready: player.ready,
     })).sort((left, right) => left.seatId - right.seatId),
     spectatorCount: Array.from(room.spectators).filter((spectator) => spectator.connectionId !== undefined).length,
   }
   const spectator = { role: 'spectator' } as const
-  const hand = room.hand
-  if (!hand) {
+  const match = room.match
+  if (!match) {
     return {
       ...common,
       stage: 'waiting',
@@ -35,7 +36,9 @@ export function projectRoom(room: Room, guest: Guest): RoomSnapshot {
     }
   }
 
+  const { hand } = match
   const { state, settlement } = hand
+  const progress = { totalChips: match.totalChips, retiredChips: retiredChips(match), exits: [...match.exits] }
   const own = state.players.find(({ seatId }) => seatId === seat?.seatId)
   const self = own ? {
     role: 'player' as const,
@@ -49,15 +52,21 @@ export function projectRoom(room: Room, guest: Guest): RoomSnapshot {
     street: state.street,
     board: state.board,
     lastAction: hand.lastAction,
-    players: state.players.map((player) => ({
-      seatId: player.seatId,
-      displayName: hand.names.get(player.seatId)!,
-      connected: common.seats.some((seat) => seat.seatId === player.seatId && seat.connected),
-      stack: settlement?.stacks.find(({ seatId }) => seatId === player.seatId)?.stack ?? player.stack,
-      folded: player.folded,
-      committedThisStreet: player.committedThisStreet,
-      committedThisHand: player.committedThisHand,
-    })),
+    players: state.players.map((player) => {
+      const participant = room.seats.find(({ seatId }) => seatId === player.seatId)
+      const exited = match.exits.some(({ seatId }) => seatId === player.seatId)
+      return {
+        seatId: player.seatId,
+        displayName: hand.names.get(player.seatId)!,
+        connected: participant?.guest.connectionId !== undefined && !participant.withdrawal,
+        reconnectUntil: participant?.reconnectUntil ?? null,
+        withdrawal: participant?.withdrawal ?? null,
+        stack: exited ? 0 : (settlement?.stacks.find(({ seatId }) => seatId === player.seatId)?.stack ?? player.stack),
+        folded: player.folded,
+        committedThisStreet: player.committedThisStreet,
+        committedThisHand: player.committedThisHand,
+      }
+    }),
   }
 
   if (settlement) {
@@ -71,12 +80,15 @@ export function projectRoom(room: Room, guest: Guest): RoomSnapshot {
             category: rank.category,
           })),
         }
-    return {
+    const settled = {
       ...common,
-      stage: 'between-hands',
       self,
+      match: progress,
       table: { ...table, result, pots: settlement.pots, refund: settlement.refund },
     }
+    return match.outcome
+      ? { ...settled, stage: 'finished', outcome: match.outcome }
+      : { ...settled, stage: 'between-hands', canDealNext: canDealNext(room) }
   }
 
   if (state.phase.kind !== 'betting') throw new Error('A completed hand needs settlement.')
@@ -84,6 +96,7 @@ export function projectRoom(room: Room, guest: Guest): RoomSnapshot {
     ...common,
     stage: 'playing',
     self,
+    match: progress,
     table: {
       ...table,
       turn: { turnId: hand.turnId, seatId: state.phase.actingSeatId },

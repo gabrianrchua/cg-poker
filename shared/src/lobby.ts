@@ -1,8 +1,8 @@
 import { z } from 'zod'
 
 import {
-  BettingActionSchema, HandSequenceSchema, MAX_PLAYERS, MAX_STARTING_STACK, PlayingTableSchema,
-  SeatIdSchema, SettledTableSchema, TablePlayerSelfSchema,
+  BettingActionSchema, HandSequenceSchema, MatchOutcomeSchema, MatchProgressSchema, MAX_PLAYERS, MAX_STARTING_STACK,
+  PlayingTableSchema, SeatIdSchema, SettledTableSchema, TablePlayerSelfSchema,
 } from './table.js'
 
 export const MIN_PLAYERS = 2
@@ -64,13 +64,14 @@ export const LobbyCommandSchema = z.discriminatedUnion('type', [
     commandId, type: z.literal('table.act'), ...roomTarget,
     handId: HandSequenceSchema, turnId: HandSequenceSchema, action: BettingActionSchema,
   }),
+  z.strictObject({ commandId, type: z.literal('table.deal-next'), ...roomTarget, handId: HandSequenceSchema }),
 ])
 
 export type LobbyCommand = z.infer<typeof LobbyCommandSchema>
 type WithoutCommandId<T> = T extends LobbyCommand ? Omit<T, 'commandId'> : never
 export type LobbyCommandInput = WithoutCommandId<LobbyCommand>
 
-const stage = z.enum(['waiting', 'playing', 'between-hands'])
+const stage = z.enum(['waiting', 'playing', 'between-hands', 'finished'])
 
 export const RoomEntrySchema = z.strictObject({
   code: RoomCodeSchema,
@@ -107,8 +108,15 @@ const waitingRoom = z.strictObject({
 
 export const RoomSnapshotSchema = z.discriminatedUnion('stage', [
   waitingRoom,
-  z.strictObject({ ...snapshotFields, stage: z.literal('playing'), table: PlayingTableSchema, self: tableSelf }),
-  z.strictObject({ ...snapshotFields, stage: z.literal('between-hands'), table: SettledTableSchema, self: tableSelf }),
+  z.strictObject({ ...snapshotFields, stage: z.literal('playing'), match: MatchProgressSchema, table: PlayingTableSchema, self: tableSelf }),
+  z.strictObject({
+    ...snapshotFields, stage: z.literal('between-hands'), match: MatchProgressSchema,
+    table: SettledTableSchema, self: tableSelf, canDealNext: z.boolean(),
+  }),
+  z.strictObject({
+    ...snapshotFields, stage: z.literal('finished'), match: MatchProgressSchema,
+    table: SettledTableSchema, self: tableSelf, outcome: MatchOutcomeSchema,
+  }),
 ])
 
 export const RoomUpdateSchema = z.strictObject({
@@ -125,7 +133,7 @@ const ackResult = z.discriminatedUnion('kind', [
 export const CommandErrorCodeSchema = z.enum([
   'invalid-command', 'guest-required', 'not-found', 'already-in-room', 'not-in-room',
   'room-full', 'seating-closed', 'player-required', 'host-required', 'stale-lobby', 'not-ready',
-  'stale-turn', 'illegal-action', 'hand-in-progress',
+  'stale-turn', 'illegal-action', 'hand-in-progress', 'stale-hand', 'match-finished', 'reconnect-pending',
 ])
 
 export const LobbyAcknowledgementSchema = z.discriminatedUnion('ok', [

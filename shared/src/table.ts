@@ -8,6 +8,25 @@ const chipCount = z.number().int().min(0).max(MAX_PLAYERS * MAX_STARTING_STACK)
 const positiveChips = chipCount.min(1)
 export const HandSequenceSchema = z.number().int().positive()
 
+const withdrawalReason = z.enum(['left', 'timeout'])
+const matchExit = z.strictObject({
+  seatId: SeatIdSchema,
+  displayName: z.string(),
+  reason: z.enum(['busted', ...withdrawalReason.options]),
+  retiredChips: chipCount,
+})
+
+export const MatchProgressSchema = z.strictObject({
+  totalChips: positiveChips,
+  retiredChips: chipCount,
+  exits: z.array(matchExit).max(MAX_PLAYERS).readonly(),
+})
+
+export const MatchOutcomeSchema = z.discriminatedUnion('kind', [
+  z.strictObject({ kind: z.literal('winner'), seatId: SeatIdSchema }),
+  z.strictObject({ kind: z.literal('closed') }),
+])
+
 export const CARD_RANKS = [2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14] as const
 export const CARD_SUITS = ['clubs', 'diamonds', 'hearts', 'spades'] as const
 export const HAND_CATEGORIES = [
@@ -51,6 +70,8 @@ const publicTable = z.strictObject({
     seatId: SeatIdSchema,
     displayName: z.string(),
     connected: z.boolean(),
+    reconnectUntil: z.number().int().positive().nullable(),
+    withdrawal: withdrawalReason.nullable(),
     stack: chipCount,
     committedThisStreet: chipCount,
     committedThisHand: chipCount,
@@ -61,6 +82,7 @@ const publicTable = z.strictObject({
     action: BettingActionSchema,
     chipsPaid: chipCount,
     street,
+    automatic: withdrawalReason.nullable(),
   }).nullable(),
 })
 
@@ -91,5 +113,8 @@ export type Card = z.infer<typeof CardSchema>
 export type BettingAction = z.infer<typeof BettingActionSchema>
 export type LegalAction = z.infer<typeof legalAction>
 export type Street = z.infer<typeof street>
+export type WithdrawalReason = z.infer<typeof withdrawalReason>
+export type MatchExit = z.infer<typeof matchExit>
+export type MatchOutcome = z.infer<typeof MatchOutcomeSchema>
 export type PlayingTable = z.infer<typeof PlayingTableSchema>
 export type SettledTable = z.infer<typeof SettledTableSchema>

@@ -3,17 +3,23 @@ import { randomBytes, randomInt } from 'node:crypto'
 import {
   DEFAULT_MATCH_SETTINGS,
   MAX_PLAYERS,
+  MIN_PLAYERS,
   ROOM_CODE_ALPHABET,
   ROOM_CODE_LENGTH,
+  type BettingAction,
   type CommandErrorCode,
   type GuestIdentity,
   type LobbyAcknowledgement,
   type LobbyCommand,
   type RoomSnapshot,
+  type WithdrawalReason,
 } from '@cg-poker/shared'
 
-import { applyBettingAction, settleHand, shuffleDeck, startHand, type Card } from '../game-engine/index.js'
-import { canStart, findSeat, roomStage, type Guest, type Room } from './model.js'
+import {
+  applyBettingAction, getLegalActions, settleHand, shuffleDeck, startHand,
+  type Card, type HandState, type StartHandInput,
+} from '../game-engine/index.js'
+import { canDealNext, canStart, findSeat, retiredChips, type Guest, type Room, type RoomHand, type RoomMatch, type Seat } from './model.js'
 import { projectRoom, projectRoomEntry } from './views.js'
 
 const SEAT_RECONNECT_MS = 60_000
@@ -39,22 +45,33 @@ export class LobbyService {
   readonly #connections = new Map<string, Guest>()
   readonly #sendSnapshot: (connectionId: string, snapshot: RoomSnapshot | null) => void
   readonly #dealDeck: () => readonly Card[]
+  readonly #chooseButton: (upperBound: number) => number
 
-  constructor(sendSnapshot: (connectionId: string, snapshot: RoomSnapshot | null) => void,
+  constructor(
+    sendSnapshot: (connectionId: string, snapshot: RoomSnapshot | null) => void,
     dealDeck = () => shuffleDeck(randomInt),
+    chooseButton: (upperBound: number) => number = randomInt,
   ) {
     this.#sendSnapshot = sendSnapshot
     this.#dealDeck = dealDeck
+    this.#chooseButton = chooseButton
   }
 
   connect(connectionId: string, credential?: string): { guest: GuestIdentity | null; previousConnectionId?: string } {
     const guest = credential ? this.#credentials.get(credential) : undefined
     if (!guest) return { guest: null }
 
+    const seat = guest.room && findSeat(guest.room, guest)
+    if (guest.room && seat?.reconnectUntil != null && seat.reconnectUntil <= Date.now()) {
+      this.#expireDueSeats(guest.room)
+      return { guest: null }
+    }
+
     const previousConnectionId = guest.connectionId
     if (previousConnectionId) this.#connections.delete(previousConnectionId)
     clearTimeout(guest.expiry)
     guest.expiry = undefined
+    if (seat) seat.reconnectUntil = null
     guest.connectionId = connectionId
     this.#connections.set(connectionId, guest)
 
@@ -72,10 +89,8 @@ export class LobbyService {
     guest.connectionId = undefined
     const room = guest.room
     const seat = room && findSeat(room, guest)
-    // An active hand retains its seats until match withdrawals can resolve their turns.
-    if (!room || !seat || roomStage(room) !== 'playing') {
-      this.#scheduleGuestExpiry(guest, seat ? SEAT_RECONNECT_MS : IDLE_ROOM_MS)
-    }
+    if (seat) seat.reconnectUntil = Date.now() + SEAT_RECONNECT_MS
+    this.#scheduleGuestExpiry(guest, seat ? SEAT_RECONNECT_MS : IDLE_ROOM_MS)
 
     if (room) this.#publish(room)
   }
@@ -139,11 +154,11 @@ export class LobbyService {
 
     const room = guest.room
     if (!room || room.code !== command.code) return rejected('not-in-room', 'You are not in this room.')
+    this.#expireDueSeats(room)
 
     const seat = findSeat(room, guest)
     if (command.type === 'room.leave') {
-      if (seat && roomStage(room) === 'playing') return rejected('hand-in-progress', 'Your seat stays at the table until this hand ends.')
-      this.#leaveRoom(guest)
+      this.#leaveRoom(guest, 'left')
       return updated
     }
 
@@ -152,7 +167,12 @@ export class LobbyService {
       return this.#act(room, seat.seatId, command)
     }
 
-    if (room.hand) return rejected('seating-closed', 'The first hand has already been dealt.')
+    if (command.type === 'table.deal-next') {
+      if (!seat) return rejected('player-required', 'Only players still in the match can deal.')
+      return this.#dealNext(room, command.handId)
+    }
+
+    if (room.match) return rejected('seating-closed', 'The first hand has already been dealt.')
     if (!seat) return rejected('player-required', 'Take a seat to use player controls.')
     if (command.lobbyVersion !== room.lobbyVersion) {
       return rejected('stale-lobby', 'The seats or settings changed. Review the lobby and try again.')
@@ -178,27 +198,58 @@ export class LobbyService {
     }
 
     if (!canStart(room, guest)) return rejected('not-ready', 'At least two players must be connected and ready.')
+    room.match = {
+      totalChips: room.seats.length * room.settings.startingStack,
+      exits: [],
+      hand: this.#deal(
+        room,
+        room.seats.map(({ seatId }) => ({ seatId, stack: room.settings.startingStack })),
+        { kind: 'first-hand', buttonSeatId: room.seats[this.#chooseButton(room.seats.length)]!.seatId },
+        1,
+      ),
+      outcome: null,
+    }
+    this.#finishHand(room, room.match)
+    this.#publish(room)
+    return updated
+  }
+
+  #dealNext(room: Room, handId: number): LobbyAcknowledgement {
+    const match = room.match
+    if (!match || match.hand.handId !== handId) return rejected('stale-hand', 'The hand has changed. Check the current table.')
+    if (match.outcome) return rejected('match-finished', 'This match has ended.')
+    const { settlement, state } = match.hand
+    if (!settlement) return rejected('hand-in-progress', 'Finish the current hand before dealing again.')
+    if (!canDealNext(room)) return rejected('reconnect-pending', 'Wait for disconnected players to reconnect or for their seats to expire.')
+
+    const stacks = settlement.stacks.filter(({ seatId }) => room.seats.some((seat) => seat.seatId === seatId))
+    match.hand = this.#deal(room, stacks, { kind: 'next-hand', previous: state.positions }, handId + 1)
+    this.#finishHand(room, match)
+    this.#publish(room)
+    return updated
+  }
+
+  #deal(room: Room, seats: StartHandInput['seats'], button: StartHandInput['button'], handId: number): RoomHand {
     const state = startHand({
-      seats: room.seats.map(({ seatId }) => ({ seatId, stack: room.settings.startingStack })),
-      button: { kind: 'first-hand', buttonSeatId: room.seats[randomInt(room.seats.length)]!.seatId },
+      seats,
+      button,
       deck: this.#dealDeck(),
       settings: room.settings,
     })
-    room.hand = {
-      handId: 1,
+    return {
+      handId,
       turnId: 1,
       state,
       names: new Map(room.seats.map(({ seatId, guest }) => [seatId, guest.displayName])),
       lastAction: null,
       settlement: state.phase.kind === 'betting' ? null : settleHand(state),
     }
-    this.#publish(room)
-    return updated
   }
 
   #act(room: Room, seatId: number, command: Extract<LobbyCommand, { type: 'table.act' }>): LobbyAcknowledgement {
-    const hand = room.hand
-    if (!hand || hand.settlement || command.handId !== hand.handId || command.turnId !== hand.turnId) {
+    const match = room.match
+    const hand = match?.hand
+    if (!match || !hand || hand.settlement || command.handId !== hand.handId || command.turnId !== hand.turnId) {
       return rejected('stale-turn', 'This turn has ended. Check the current table before trying again.')
     }
 
@@ -207,23 +258,66 @@ export class LobbyService {
       ? 'It is another player’s turn.'
       : 'That action is unavailable. Check the current betting options.')
 
-    const before = hand.state.players.find((player) => player.seatId === seatId)!
-    const after = result.state.players.find((player) => player.seatId === seatId)!
-    const settlement = result.state.phase.kind === 'betting' ? null : settleHand(result.state)
-    room.hand = {
-      ...hand,
-      state: result.state,
-      turnId: hand.turnId + 1,
-      lastAction: { seatId, action: command.action, chipsPaid: before.stack - after.stack, street: hand.state.street },
-      settlement,
-    }
-    if (settlement) {
-      for (const { guest } of room.seats) {
-        if (!guest.connectionId) this.#scheduleGuestExpiry(guest, SEAT_RECONNECT_MS)
-      }
-    }
+    this.#commitAction(match, seatId, command.action, result.state, null)
+    this.#advanceWithdrawals(room, match)
     this.#publish(room)
     return updated
+  }
+
+  #commitAction(match: RoomMatch, seatId: number, action: BettingAction, state: HandState, automatic: WithdrawalReason | null): void {
+    const hand = match.hand
+    const before = hand.state.players.find((player) => player.seatId === seatId)!
+    const after = state.players.find((player) => player.seatId === seatId)!
+    match.hand = {
+      ...hand,
+      state,
+      turnId: hand.turnId + 1,
+      lastAction: { seatId, action, chipsPaid: before.stack - after.stack, street: hand.state.street, automatic },
+      settlement: state.phase.kind === 'betting' ? null : settleHand(state),
+    }
+  }
+
+  #advanceWithdrawals(room: Room, match: RoomMatch): void {
+    let { state } = match.hand
+    while (state.phase.kind === 'betting') {
+      const { actingSeatId } = state.phase
+      const seat = room.seats.find(({ seatId }) => seatId === actingSeatId)!
+      if (!seat.withdrawal) break
+      const check = getLegalActions(state, actingSeatId).some(({ kind }) => kind === 'check')
+      const action = { kind: check ? 'check' : 'fold' } as const
+      const result = applyBettingAction(state, actingSeatId, action)
+      if (!result.accepted) throw new Error('Automatic action failed.')
+      this.#commitAction(match, actingSeatId, action, result.state, seat.withdrawal)
+      state = result.state
+    }
+    this.#finishHand(room, match)
+  }
+
+  #finishHand(room: Room, match: RoomMatch): void {
+    const { settlement } = match.hand
+    if (!settlement) return
+    for (const seat of [...room.seats]) {
+      const stack = settlement.stacks.find(({ seatId }) => seatId === seat.seatId)!.stack
+      if (seat.withdrawal) {
+        this.#recordExit(room, match, seat, seat.withdrawal, stack)
+      } else if (stack === 0) {
+        this.#recordExit(room, match, seat, 'busted', 0)
+        room.spectators.add(seat.guest)
+        if (!seat.guest.connectionId) this.#scheduleGuestExpiry(seat.guest, IDLE_ROOM_MS)
+      }
+    }
+    this.#finishMatch(room, match)
+  }
+
+  #finishMatch(room: Room, match: RoomMatch): void {
+    if (match.outcome || room.seats.length >= MIN_PLAYERS) return
+    const [winner] = room.seats
+    match.outcome = winner ? { kind: 'winner', seatId: winner.seatId } : { kind: 'closed' }
+  }
+
+  #recordExit(room: Room, match: RoomMatch, seat: Seat, reason: WithdrawalReason | 'busted', chips: number): void {
+    this.#removeSeat(room, seat)
+    match.exits.push({ seatId: seat.seatId, displayName: seat.guest.displayName, reason, retiredChips: chips })
   }
 
   #createRoom(guest: Guest): LobbyAcknowledgement {
@@ -236,9 +330,9 @@ export class LobbyService {
 
     const room: Room = {
       code,
-      seats: [{ seatId: 0, guest, ready: false }],
+      seats: [{ seatId: 0, guest, ready: false, reconnectUntil: null, withdrawal: null }],
       spectators: new Set(),
-      hand: undefined,
+      match: undefined,
       settings: { ...DEFAULT_MATCH_SETTINGS },
       revision: 0,
       lobbyVersion: 0,
@@ -258,13 +352,13 @@ export class LobbyService {
     if (findSeat(room, guest) || (role === 'spectator' && room.spectators.has(guest))) return updated
 
     if (role === 'player') {
-      if (room.hand) return rejected('seating-closed', 'Seating is closed. You can still watch.')
+      if (room.match) return rejected('seating-closed', 'Seating is closed. You can still watch.')
       if (room.seats.length >= MAX_PLAYERS) return rejected('room-full', 'All eight seats are taken. You can still watch.')
 
       let seatId = 0
       while (room.seats.some((seat) => seat.seatId === seatId)) seatId++
       room.spectators.delete(guest)
-      room.seats.push({ seatId, guest, ready: false })
+      room.seats.push({ seatId, guest, ready: false, reconnectUntil: null, withdrawal: null })
       this.#resetReady(room)
     } else {
       room.spectators.add(guest)
@@ -275,27 +369,85 @@ export class LobbyService {
     return updated
   }
 
-  #leaveRoom(guest: Guest): void {
+  #leaveRoom(guest: Guest, reason: WithdrawalReason): void {
     const room = guest.room
     if (!room) return
 
+    this.#detachGuest(room, guest, reason)
+    this.#afterMembershipChange(room)
+  }
+
+  #detachGuest(room: Room, guest: Guest, reason: WithdrawalReason): void {
+    const seat = findSeat(room, guest)
     guest.room = undefined
     room.spectators.delete(guest)
-    const seatIndex = room.seats.findIndex((seat) => seat.guest === guest)
-    if (seatIndex >= 0) {
-      room.seats.splice(seatIndex, 1)
-      if (!room.hand) this.#resetReady(room)
+    if (seat) {
+      const match = room.match
+      if (!match) {
+        this.#removeSeat(room, seat)
+        this.#resetReady(room)
+      } else if (match.outcome) {
+        this.#removeSeat(room, seat)
+      } else if (match.hand.settlement) {
+        const stack = match.hand.settlement.stacks.find(({ seatId }) => seatId === seat.seatId)!.stack
+        this.#recordExit(room, match, seat, reason, stack)
+      } else {
+        // Preserve hand eligibility until the engine settles, while ending guest control immediately.
+        seat.reconnectUntil = null
+        seat.withdrawal = reason
+      }
     }
 
     if (guest.connectionId) this.#sendSnapshot(guest.connectionId, null)
+  }
+
+  #afterMembershipChange(room: Room): void {
+    const { match } = room
+    if (match?.hand.settlement) this.#finishMatch(room, match)
+    else if (match) this.#advanceWithdrawals(room, match)
     this.#publish(room)
   }
 
+  #removeSeat(room: Room, seat: Seat): void {
+    room.seats.splice(room.seats.indexOf(seat), 1)
+  }
+
   #scheduleGuestExpiry(guest: Guest, delay: number): void {
-    guest.expiry = setTimeout(() => {
-      this.#leaveRoom(guest)
-      this.#credentials.delete(guest.reconnectCredential)
-    }, delay).unref()
+    clearTimeout(guest.expiry)
+    guest.expiry = setTimeout(() => this.#expireGuest(guest), delay).unref()
+  }
+
+  #expireGuest(guest: Guest): void {
+    const room = guest.room
+    const seat = room && findSeat(room, guest)
+    if (room && seat?.reconnectUntil != null) {
+      const remaining = seat.reconnectUntil - Date.now()
+      if (remaining > 0) this.#scheduleGuestExpiry(guest, remaining)
+      else this.#expireDueSeats(room)
+      return
+    }
+
+    this.#forgetGuest(guest)
+    this.#leaveRoom(guest, 'timeout')
+  }
+
+  #expireDueSeats(room: Room): void {
+    const now = Date.now()
+    const expired = room.seats.filter(({ reconnectUntil }) => reconnectUntil !== null && reconnectUntil <= now)
+    if (expired.length === 0) return
+
+    // Mark every elapsed reservation before any automatic turn can settle the hand.
+    for (const { guest } of expired) {
+      this.#forgetGuest(guest)
+      this.#detachGuest(room, guest, 'timeout')
+    }
+    this.#afterMembershipChange(room)
+  }
+
+  #forgetGuest(guest: Guest): void {
+    clearTimeout(guest.expiry)
+    guest.expiry = undefined
+    this.#credentials.delete(guest.reconnectCredential)
   }
 
   #resetReady(room: Room): void {
@@ -304,28 +456,38 @@ export class LobbyService {
   }
 
   #publish(room: Room): void {
+    if (room.match) assertChipSupply(room.match)
     room.revision++
-    if (room.seats.some((seat) => seat.guest.connectionId !== undefined)) {
+    if (room.seats.some((seat) => !seat.withdrawal && seat.guest.connectionId !== undefined)) {
       clearTimeout(room.expiry)
       room.expiry = undefined
     } else {
       room.expiry ??= setTimeout(() => this.#expireRoom(room), IDLE_ROOM_MS).unref()
     }
 
-    for (const guest of [...room.seats.map((seat) => seat.guest), ...room.spectators]) {
+    for (const guest of roomGuests(room)) {
       if (guest.connectionId) this.#sendSnapshot(guest.connectionId, projectRoom(room, guest))
     }
   }
 
   #expireRoom(room: Room): void {
     this.#rooms.delete(room.code)
-    for (const guest of [...room.seats.map((seat) => seat.guest), ...room.spectators]) {
+    for (const guest of roomGuests(room)) {
       guest.room = undefined
       if (guest.connectionId) this.#sendSnapshot(guest.connectionId, null)
-      else {
-        clearTimeout(guest.expiry)
-        this.#credentials.delete(guest.reconnectCredential)
-      }
+      else this.#forgetGuest(guest)
     }
   }
+}
+
+function roomGuests(room: Room): Guest[] {
+  return [...room.seats.filter((seat) => !seat.withdrawal).map((seat) => seat.guest), ...room.spectators]
+}
+
+function assertChipSupply(match: RoomMatch): void {
+  const { state, settlement } = match.hand
+  const tableChips = settlement
+    ? settlement.stacks.reduce((total, { seatId, stack }) => total + (match.exits.some((exit) => exit.seatId === seatId) ? 0 : stack), 0)
+    : state.players.reduce((total, { stack, committedThisHand }) => total + stack + committedThisHand, 0)
+  if (tableChips + retiredChips(match) !== match.totalChips) throw new Error('Match chip supply changed.')
 }

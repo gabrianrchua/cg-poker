@@ -14,7 +14,9 @@ You get two private cards. Up to five shared cards are dealt to the table as bet
 
 At showdown, the best eligible five-card hand wins each pot. Tied hands split it. If everyone else folds, the last player in the hand wins without showing their cards. You can go all-in with a short stack and win up to the amount you matched from each opponent. Extra bets between players with larger stacks go into separate side pots. [Poker Tournament Directors Association rules](https://www.pokertda.com/view-poker-tda-rules/)
 
-Chips carry over from hand to hand. A player who finishes a hand with zero chips loses their seat and can keep watching. There are no rebuys. The last player still in the match wins. Between hands, the table shows the result and a remaining player can deal when the group is ready.
+Chips carry over from hand to hand. A player who finishes a hand with zero chips loses their seat and can keep watching. There are no rebuys. The last player still in the match wins. Between hands, the table shows the result and any remaining player can deal when the group is ready.
+
+If you lose your connection, reopen the room in the same browser within 60 seconds to reclaim your seat. The table waits if your turn comes up or the group is ready to deal again. If you leave or your seat expires during a hand, the game checks when it can and folds when you face a bet. All-in hands can still win. After the hand, any chips you have left go out of play. If everyone withdraws before the match is decided, it ends without a winner.
 
 ## Watch a table
 
@@ -24,7 +26,7 @@ Use the room link or code and choose **Watch**. You can follow the live board, c
 
 The first release covers human players, live spectating, and an entire match from the first deal to a winner. Bots, taking over a bot’s seat, and joining an in-progress match as a new player are ideas for later.
 
-You can create an invite room and play or watch the first hand through to its payouts. The table pauses at that result while the rest of the match lifecycle is in development. See [PLAN.md](PLAN.md) for the architecture and build sequence.
+You can create an invite room and play or watch a match from the first deal to the final result. See [PLAN.md](PLAN.md) for the architecture and build sequence.
 
 ## Local development
 
@@ -53,4 +55,4 @@ npx playwright install chromium
 npm run test:e2e
 ```
 
-Playwright starts both modes and checks the homepage, health endpoint, WebSocket connection, and a three-browser flow from lobby to hand result. It needs ports 3000, 3001, and 5173 free.
+Playwright starts both modes and checks the homepage, health endpoint, WebSocket connection, and a three-browser flow from lobby to match result. It needs ports 3000, 3001, and 5173 free.
