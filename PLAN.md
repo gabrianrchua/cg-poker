@@ -68,3 +68,19 @@ All eight Playwright tests passed across dev and production, and all four passed
 - [x] **Basic bots.** Hosts can fill open seats with bots before the first deal. Bots use their own hole cards, public betting information, and legal actions, then submit through the same action path as humans. The current hand settles before the session ends if only bots remain.
 - [x] **Bot takeover and replacement.** Guests can take over a bot between hands or reserve one during play. A surviving seat keeps its stack and position, and the new player gets private cards from the next deal. During the reconnect window, connected seated humans can unanimously replace a disconnected player with a bot that continues from the seat’s current hand state. Roster changes clear the vote. The room settles the current hand and ends if no humans remain in the match.
 - [x] **Late seating.** Admit newcomers to open seats between hands with the configured starting stack. Reserve vacancies during play and commit after payouts, up to the first bust-out or the deal for hand 4. Count reconnect holds and pending vacancies toward the seat limit. Record each entry in the chip ledger and use normal blind rotation from the next deal.
+
+## MVP review action items
+
+### Correctness and player experience
+
+- [ ] **High · Enforce elimination after an all-in departure.** At settlement, mark a guest who finishes with zero chips as ineligible for bot takeover even if they left during the hand. Recheck eligibility when applying reservations. Test both a reservation made before payout and a takeover requested afterward by the same guest.
+- [ ] **Medium · Refresh stale invites.** Refresh seat availability after a rejected join or takeover and offer “Check again” on every invite. Verify with two browsers that when one guest claims the last seat or bot, the other sees the updated choices after a rejected request.
+- [ ] **Medium · Keep the table visible during reconnection.** Show the last board with actions disabled and a reconnecting status. Verify that reconnecting within the grace period restores the current state and that an expired session or another tab taking control clears the old private view.
+- [ ] **Medium · Preserve keyboard focus across betting turns.** If a focused betting control disappears after an action, move focus to a stable turn-status element with the next legal controls reachable in tab order. Verify that a player can complete two successive turns using only the keyboard.
+- [ ] **Low · Call with an unbeatable shared board.** Teach the bot to recognize a guaranteed tie. Test that it calls a river bet with a royal flush on the board and can still fold when an opponent could beat the board.
+
+### Architecture and design
+
+- [ ] **Compute shared table state once per update.** Count connected spectators and build the public table projection once before sending snapshots. Attach private cards, legal actions, and reservation details per recipient. Verify that adding spectators does not trigger a spectator recount for each viewer and that each viewer sees only their permitted data.
+- [ ] **Limit public directory updates to lobby browsers.** Subscribe while the directory is visible and send a fresh listing on entry. Verify that a seated player stops receiving directory updates and sees the current list on returning home.
+- [ ] **Distinguish players with identical display names.** Include stable seat numbers alongside duplicate names in replacement votes and payouts. Verify that two players named Sam can be identified individually in both flows.
