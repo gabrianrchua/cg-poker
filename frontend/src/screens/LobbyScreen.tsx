@@ -1,10 +1,11 @@
 import {
-  MAX_PLAYERS, MAX_STARTING_STACK, MIN_PLAYERS, MatchSettingsSchema,
+  MAX_STARTING_STACK, MIN_PLAYERS, MatchSettingsSchema,
   type LobbyCommandInput, type MatchSettings, type RoomSnapshot,
 } from '@cg-poker/shared'
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 
 import { BotReplacementControls, BotTakeoverControls } from './BotSeatControls'
+import { PlayerLimitField } from './PlayerLimitField'
 import { RoomInvite } from './RoomInvite'
 import { roomSeatName } from './roomSeatName'
 
@@ -110,6 +111,7 @@ export function LobbyScreen({ room, online, disabled, onCommand, onLeave }: {
   const isHost = ownSeat?.host === true
   const { startingStack, smallBlind, bigBlind } = room.settings
   const lobbyTarget = { code: room.code, lobbyVersion: room.lobbyVersion }
+  const humanCount = room.seats.filter((seat) => seat.kind === 'human').length
 
   function leave() {
     if (ownSeat && !window.confirm('Leave this room and give up your seat?')) return
@@ -121,7 +123,7 @@ export function LobbyScreen({ room, online, disabled, onCommand, onLeave }: {
       <RoomInvite key={room.code} room={room} disabled={disabled} onCommand={onCommand} />
       <div className="panel-grid">
         <section className="panel" aria-labelledby="seats-heading">
-          <h2 id="seats-heading">Players <span className="muted">{room.seats.length}/{MAX_PLAYERS}</span></h2>
+          <h2 id="seats-heading">Players <span className="muted">{room.seats.length}/{room.maxPlayers}</span></h2>
           <ul className="seat-list">
             {room.seats.map((seat) => (
               <li key={seat.seatId}>
@@ -139,7 +141,7 @@ export function LobbyScreen({ room, online, disabled, onCommand, onLeave }: {
             ))}
           </ul>
           {isHost && (
-            <button type="button" className="secondary" disabled={disabled || room.seats.length >= MAX_PLAYERS}
+            <button type="button" className="secondary" disabled={disabled || room.seats.length >= room.maxPlayers}
               onClick={() => onCommand({ type: 'room.add-bot', ...lobbyTarget })}>Add bot</button>
           )}
           <p>{room.spectatorCount} {room.spectatorCount === 1 ? 'spectator' : 'spectators'}</p>
@@ -147,7 +149,14 @@ export function LobbyScreen({ room, online, disabled, onCommand, onLeave }: {
         <section className="panel" aria-labelledby="settings-heading">
           <h2 id="settings-heading">Match settings</h2>
           {isHost ? (
-            <SettingsForm key={room.code} {...lobbyTarget} settings={room.settings} online={online} disabled={disabled} onCommand={onCommand} />
+            <>
+              <PlayerLimitField maxPlayers={room.maxPlayers} minPlayers={Math.max(MIN_PLAYERS, humanCount)} disabled={disabled}
+                onChange={(maxPlayers) => onCommand({ type: 'room.set-max-players', ...lobbyTarget, maxPlayers })} />
+              {humanCount < room.seats.length && room.seats.length > MIN_PLAYERS && (
+                <p className="muted">Lowering the limit removes extra bots.</p>
+              )}
+              <SettingsForm key={room.code} {...lobbyTarget} settings={room.settings} online={online} disabled={disabled} onCommand={onCommand} />
+            </>
           ) : (
             <dl className="settings-summary">
               <div><dt>Starting chips per player</dt><dd>{chips.format(startingStack)}</dd></div>
@@ -178,7 +187,7 @@ export function LobbyScreen({ room, online, disabled, onCommand, onLeave }: {
         {!ownSeat && (
           <>
             <p>You’re watching this room.</p>
-            {room.seats.length < MAX_PLAYERS && (
+            {room.seats.length < room.maxPlayers && (
               <button type="button" disabled={disabled} onClick={() => onCommand({ type: 'room.enter', code: room.code, role: 'player' })}>Take a seat</button>
             )}
           </>

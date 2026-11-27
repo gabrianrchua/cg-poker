@@ -6,7 +6,7 @@ export function RoomVisibilityField({ visibility, disabled, onChange }: {
   onChange: (visibility: RoomVisibility) => void
 }) {
   return (
-    <label className="visibility-field">
+    <label className="select-field">
       Room visibility
       <select value={visibility} disabled={disabled} onChange={(event) => onChange(RoomVisibilitySchema.parse(event.currentTarget.value))}>
         <option value="private">Private</option>

@@ -1,6 +1,6 @@
 # CG Poker
 
-CG Poker is a no-limit Texas Hold’em game for 2–8 seats. Play with friends or practice with bots. Each human player uses their own browser on a phone, tablet, or computer. Sit around the same table or open the same room link while on a call. The game deals the cards, keeps track of the bets, and pays out the pots.
+CG Poker is a no-limit Texas Hold’em game for 2–16 seats. Play with friends or practice with bots. Each human player uses their own browser on a phone, tablet, or computer. Sit around the same table or open the same room link while on a call. The game deals the cards, keeps track of the bets, and pays out the pots.
 
 All chips are virtual and have no cash value. There are no deposits, purchases, cash-outs, or cash prizes.
 
@@ -9,6 +9,8 @@ All chips are virtual and have no cash value. There are no deposits, purchases, 
 One person creates a room and chooses its visibility. **Private** is the default. Share the invite link or six-character room code to invite people to a private room. After choosing a display name, guests can see **Public** rooms on the home screen and join or watch directly from the list. Each room shows the host’s display name and seat availability. The host can change visibility from the room invite panel during the match. Finished matches leave the list.
 
 Before the first deal, the host can use **Add bot** to fill an open seat or remove a bot to free one. Bots start with the same chips as everyone else and are automatically ready. The starting stack and blinds save after a brief pause in editing, and the other players see the updated settings. **Confirm settings and ready up** saves any valid edits immediately. Players stay ready through changes to seats or settings. The first hand is dealt automatically once there are at least two seats and all human players are connected and ready. The blinds stay the same for the match.
+
+The host can set **Max players** from 2 to 16 when creating a room or while it’s still waiting for the first deal. New rooms default to eight seats. Lowering the limit removes extra bots starting with the highest-numbered bot seat. Every human seat, including one held for reconnect, counts toward the minimum the host can choose.
 
 ## Play a hand
 
@@ -32,7 +34,7 @@ An unseated guest can take over an available bot from the invite screen or while
 
 If a seat is open, a guest who hasn’t held a seat in the match can join with the starting stack the group agreed on. Fresh seats stay open until the first bust-out or the deal for hand 4, whichever comes first. During a hand, choose **Reserve open seat**. The reservation commits after payouts if fresh seats are still open. If the window closes, you can keep watching.
 
-Humans, bots, seats held for reconnect, and pending reservations for open seats count toward the eight-seat limit. Your stack enters the match when you take the seat, and the table records it under **Late arrivals**. You get cards and participate in the normal blind rotation on the next deal. Bot takeovers stay available later in the match whenever an eligible bot seat is open. See [PLAN.md](PLAN.md) for the architecture and release checklist.
+Humans, bots, seats held for reconnect, and pending reservations for open seats count toward the room’s seat limit. Your stack enters the match when you take the seat, and the table records it under **Late arrivals**. You get cards and participate in the normal blind rotation on the next deal. Bot takeovers stay available later in the match whenever an eligible bot seat is open. See [PLAN.md](PLAN.md) for the architecture and release checklist.
 
 ## Local development
 
@@ -61,7 +63,7 @@ npx playwright install chromium
 npm run test:e2e
 ```
 
-Playwright starts both modes and checks the health endpoint, WebSocket upgrade, public room discovery, a two-player match, bot play and takeovers, late seating, a three-way all-in with a side pot, and an eight-seat table with a ninth guest watching. The browser cases also check keyboard play, card labels, payouts, and mobile and desktop layouts. The runner needs Chromium and free localhost ports 3000, 3001, and 5173.
+Playwright starts both modes and checks the health endpoint, WebSocket upgrade, public room discovery, lobby resizing, a two-player match, bot play and takeovers, late seating, a three-way all-in with a side pot, and a sixteen-seat table with an extra guest watching. The browser cases also check keyboard play, card labels, payouts, and mobile and desktop layouts. The runner needs Chromium and free localhost ports 3000, 3001, and 5173.
 
 To smoke-test the production build behind a local HTTPS proxy, run the following command with OpenSSL installed and ports 3001 and 3443 free. The test generates a temporary self-signed certificate for the loopback proxy. It verifies that the app upgrades to `wss:` and that independent browsers can open a direct HTTPS invite.
 

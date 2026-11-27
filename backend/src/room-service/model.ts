@@ -70,6 +70,7 @@ export interface SeatReservation {
 export interface Room {
   readonly code: string
   visibility: RoomVisibility
+  maxPlayers: number
   readonly seats: Seat[]
   readonly spectators: Set<Guest>
   readonly reservations: Map<number, SeatReservation>
@@ -99,7 +100,18 @@ export function newHumanSeat(seatId: number, guest: Guest, seatedAfterHand = 0):
   return { kind: 'human', seatId, guest, seatedAfterHand, ready: false, reconnectUntil: null, withdrawal: null }
 }
 
+export function occupiedSeatCount(room: Room): number {
+  let count = room.seats.length
+  for (const { kind } of room.reservations.values()) {
+    if (kind === 'late-seat') count++
+  }
+  return count
+}
+
 export function freeSeatId(room: Room): number | undefined {
+  if (occupiedSeatCount(room) >= room.maxPlayers) return undefined
+
+  // Capacity limits the number of seats in use. Existing seat IDs stay stable when the limit changes.
   for (let seatId = 0; seatId < MAX_PLAYERS; seatId++) {
     if (!room.reservations.has(seatId) && !room.seats.some((seat) => seat.seatId === seatId)) return seatId
   }

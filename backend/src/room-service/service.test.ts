@@ -151,7 +151,7 @@ test('the last ready command saves the host’s settings and deals once without 
     expect(send('watcher', { type: 'room.inspect', code: code.toLowerCase() })).toEqual({
       ok: true,
       result: { kind: 'room-entry', entry: {
-        code, stage: 'waiting', playerCount: 1, takeoverSeats: [], lateSeating: null,
+        code, stage: 'waiting', playerCount: 1, maxPlayers: 8, takeoverSeats: [], lateSeating: null,
         seats: [{ seatId: 0, displayName: 'Sam', kind: 'human' }],
       } },
     })
@@ -287,6 +287,63 @@ test('the host manages bot seats without resetting human readiness', () => {
     expect(send('host', { type: 'room.leave', code }).ok).toBe(true)
     expect(view('player')).toMatchObject({ stage: 'playing', table: { handId: 1 } })
     expect(view('player').seats[0]).toMatchObject({ seatId: 1, host: true, ready: true })
+  } finally {
+    lobby.dispose()
+  }
+})
+
+test('the host can resize a waiting room without changing human seats or readiness', () => {
+  vi.useFakeTimers()
+  const { lobby, guest, send, view } = createLobby()
+  try {
+    guest('host')
+    guest('lee')
+    const credential = guest('ana')
+    guest('watcher')
+    expect(send('host', { type: 'room.create', maxPlayers: 6 }).ok).toBe(true)
+    const { code } = view()
+    const target = () => ({ code, lobbyVersion: view().lobbyVersion })
+    const resize = (maxPlayers: number) => send('host', { type: 'room.set-max-players', ...target(), maxPlayers })
+    const enter = { type: 'room.enter', code, role: 'player' } as const
+    for (let index = 0; index < 3; index++) {
+      expect(send('host', { type: 'room.add-bot', ...target() }).ok).toBe(true)
+    }
+    expect(send('lee', enter).ok).toBe(true)
+    expect(send('ana', enter).ok).toBe(true)
+    expect(send('lee', { type: 'room.ready', ...target(), ready: true }).ok).toBe(true)
+    lobby.disconnect('ana')
+    expect(send('watcher', { ...enter, role: 'spectator' }).ok).toBe(true)
+
+    const before = view()
+    expect(send('lee', { type: 'room.set-max-players', ...target(), maxPlayers: 4 }))
+      .toMatchObject({ ok: false, code: 'host-required' })
+    expect(resize(2)).toMatchObject({ ok: false, code: 'too-many-human-players' })
+    expect(view()).toBe(before)
+
+    expect(resize(4).ok).toBe(true)
+    expect(view('watcher')).toMatchObject({ maxPlayers: 4, seats: [
+      { seatId: 0, host: true }, { seatId: 1, kind: 'bot' },
+      { seatId: 4, ready: true }, { seatId: 5, kind: 'human', connected: false },
+    ] })
+    expect(send('watcher', enter)).toMatchObject({ ok: false, code: 'room-full' })
+    expect(send('host', { type: 'room.add-bot', ...target() })).toMatchObject({ ok: false, code: 'room-full' })
+    expect(send('host', { type: 'room.set-max-players', code, lobbyVersion: before.lobbyVersion, maxPlayers: 5 }))
+      .toMatchObject({ ok: false, code: 'stale-lobby' })
+
+    expect(resize(3).ok).toBe(true)
+    expect(view().seats.map(({ seatId }) => seatId)).toEqual([0, 4, 5])
+    expect(resize(4).ok).toBe(true)
+    expect(send('watcher', enter).ok).toBe(true)
+    expect(view('watcher').self).toEqual({ role: 'player', seatId: 1 })
+
+    lobby.connect('restored', credential)
+    for (const connection of ['host', 'restored', 'watcher']) {
+      expect(send(connection, { type: 'room.ready', ...target(), ready: true }).ok).toBe(true)
+    }
+    expect(view()).toMatchObject({ stage: 'playing', maxPlayers: 4 })
+    expect(resize(5)).toMatchObject({ ok: false, code: 'seating-closed' })
+    guest('late')
+    expect(send('late', enter)).toMatchObject({ ok: false, code: 'room-full' })
   } finally {
     lobby.dispose()
   }

@@ -2,6 +2,7 @@ import { randomBytes, randomInt, randomUUID } from 'node:crypto'
 
 import {
   DEFAULT_MATCH_SETTINGS,
+  DEFAULT_MAX_PLAYERS,
   ROOM_CODE_ALPHABET,
   ROOM_CODE_LENGTH,
   type BettingAction,
@@ -12,7 +13,6 @@ import {
   type MatchSettings,
   type PublicRoom,
   type RoomSnapshot,
-  type RoomVisibility,
   type WithdrawalReason,
 } from '@cg-poker/shared'
 
@@ -170,7 +170,7 @@ export class LobbyService {
       case 'session.bootstrap':
         return sessionAcknowledgement(guest)
       case 'room.create':
-        return this.#createRoom(guest, command.visibility ?? 'private')
+        return this.#createRoom(guest, command)
       case 'room.inspect': {
         const room = this.#rooms.get(command.code)
         return room
@@ -247,9 +247,26 @@ export class LobbyService {
       case 'room.settings':
         if (!this.#updateSettings(room, command.settings)) return updated
         break
+      case 'room.set-max-players': {
+        const { maxPlayers } = command
+        if (maxPlayers === room.maxPlayers) return updated
+        const humanCount = room.seats.filter((seat) => seat.kind === 'human').length
+        if (maxPlayers < humanCount) {
+          return rejected('too-many-human-players', `At least ${humanCount} seats are needed for the current human players.`)
+        }
+        const overflow = room.seats.length - maxPlayers
+        if (overflow > 0) {
+          const bots = room.seats.filter((seat) => seat.kind === 'bot')
+            .sort((left, right) => right.seatId - left.seatId)
+          for (const bot of bots.slice(0, overflow)) this.#removeSeat(room, bot)
+        }
+        room.maxPlayers = maxPlayers
+        room.lobbyVersion++
+        break
+      }
       case 'room.add-bot': {
         const seatId = freeSeatId(room)
-        if (seatId === undefined) return rejected('room-full', 'All eight seats are taken.')
+        if (seatId === undefined) return rejected('room-full', 'All seats are taken.')
         room.seats.push(newBotSeat(room, seatId))
         room.lobbyVersion++
         break
@@ -428,7 +445,9 @@ export class LobbyService {
     match.exits.push({ seatId, displayName: seatDisplayName(seat), reason, retiredChips: chips })
   }
 
-  #createRoom(guest: Guest, visibility: RoomVisibility): LobbyAcknowledgement {
+  #createRoom(guest: Guest, {
+    visibility = 'private', maxPlayers = DEFAULT_MAX_PLAYERS,
+  }: Extract<LobbyCommand, { type: 'room.create' }>): LobbyAcknowledgement {
     if (guest.room) return rejected('already-in-room', 'Leave your current room first.')
 
     let code: string
@@ -439,6 +458,7 @@ export class LobbyService {
     const room: Room = {
       code,
       visibility,
+      maxPlayers,
       seats: [newHumanSeat(0, guest)],
       spectators: new Set(),
       reservations: new Map(),
@@ -473,7 +493,7 @@ export class LobbyService {
       if (reservation?.[1].kind === 'late-seat') return updated
       if (reservation) return rejected('seat-reserved', 'Cancel your existing reservation before requesting another seat.')
       const seatId = freeSeatId(room)
-      if (seatId === undefined) return rejected('room-full', 'All eight seats are taken or reserved. You can still watch.')
+      if (seatId === undefined) return rejected('room-full', 'All seats are taken or reserved. You can still watch.')
 
       if (!match) this.#seatGuest(room, seatId, guest)
       else if (match.hand.settlement) this.#admitLateSeat(room, match, seatId, guest)

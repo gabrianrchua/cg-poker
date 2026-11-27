@@ -14,6 +14,22 @@ test('match settings require ordered integer blinds funded by the starting stack
   }
 })
 
+test('room creation and resizing accept only whole player limits from 2 through 16', () => {
+  const commandId = '527d467c-8e31-45cb-b37d-1552e94235a5'
+  const create = { commandId, type: 'room.create' }
+  const resize = { commandId, type: 'room.set-max-players', code: 'AB23CD', lobbyVersion: 0 }
+  expect(LobbyCommandSchema.safeParse(create).success).toBe(true)
+  expect(LobbyCommandSchema.safeParse(resize).success).toBe(false)
+  for (const maxPlayers of [2, 8, 16]) {
+    expect(LobbyCommandSchema.safeParse({ ...create, maxPlayers }).success).toBe(true)
+    expect(LobbyCommandSchema.safeParse({ ...resize, maxPlayers }).success).toBe(true)
+  }
+  for (const maxPlayers of [1, 17, 3.5, '16']) {
+    expect(LobbyCommandSchema.safeParse({ ...create, maxPlayers }).success).toBe(false)
+    expect(LobbyCommandSchema.safeParse({ ...resize, maxPlayers }).success).toBe(false)
+  }
+})
+
 test('the server command schema accepts six-character invite codes and normalizes case and surrounding spaces', () => {
   const command = {
     commandId: '527d467c-8e31-45cb-b37d-1552e94235a5', type: 'room.enter', code: ' ab23cd ', role: 'spectator',

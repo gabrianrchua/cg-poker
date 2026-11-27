@@ -105,7 +105,7 @@ export function App() {
         <>
           <HomeScreen
             displayName={guest.displayName} disabled={disabled}
-            onCreate={(visibility) => void command({ type: 'room.create', visibility })}
+            onCreate={(visibility, maxPlayers) => void command({ type: 'room.create', visibility, maxPlayers })}
             onOpenRoom={(code) => navigate(roomPath(code))}
           />
           <PublicRoomList

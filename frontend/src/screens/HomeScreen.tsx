@@ -1,9 +1,10 @@
 import {
-  DisplayNameSchema, MAX_DISPLAY_NAME_LENGTH, MAX_PLAYERS, ROOM_CODE_LENGTH, RoomCodeSchema,
+  DEFAULT_MAX_PLAYERS, DisplayNameSchema, MAX_DISPLAY_NAME_LENGTH, ROOM_CODE_LENGTH, RoomCodeSchema,
   type PublicRoom, type RoomVisibility,
 } from '@cg-poker/shared'
 import { useState, type FormEvent } from 'react'
 
+import { PlayerLimitField } from './PlayerLimitField'
 import { RoomVisibilityField } from './RoomVisibilityField'
 
 export function GuestNameForm({ disabled, onSubmit }: {
@@ -37,10 +38,11 @@ export function GuestNameForm({ disabled, onSubmit }: {
 export function HomeScreen({ displayName, disabled, onCreate, onOpenRoom }: {
   displayName: string
   disabled: boolean
-  onCreate: (visibility: RoomVisibility) => void
+  onCreate: (visibility: RoomVisibility, maxPlayers: number) => void
   onOpenRoom: (code: string) => void
 }) {
   const [visibility, setVisibility] = useState<RoomVisibility>('private')
+  const [maxPlayers, setMaxPlayers] = useState(DEFAULT_MAX_PLAYERS)
 
   function openRoom(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -61,7 +63,8 @@ export function HomeScreen({ displayName, disabled, onCreate, onOpenRoom }: {
         <p>Playing as {displayName}.</p>
         <RoomVisibilityField visibility={visibility} disabled={disabled} onChange={setVisibility} />
         <p className="muted">Public rooms list your display name and table here. Share a link or code for a private room.</p>
-        <button type="button" disabled={disabled} onClick={() => onCreate(visibility)}>Create room</button>
+        <PlayerLimitField maxPlayers={maxPlayers} disabled={disabled} onChange={setMaxPlayers} />
+        <button type="button" disabled={disabled} onClick={() => onCreate(visibility, maxPlayers)}>Create room</button>
       </section>
       <form className="panel form" onSubmit={openRoom}>
         <h2>Join or watch</h2>
@@ -95,13 +98,13 @@ export function PublicRoomList({ rooms, disabled, onEnter }: {
         <p role="status" className="muted">{rooms ? 'No public rooms right now.' : 'Waiting for the room list…'}</p>
       ) : (
         <ul className="table-list">
-          {rooms.map(({ code, hostName, stage, playerCount, openSeatCount, takeoverSeatCount }) => (
+          {rooms.map(({ code, hostName, stage, playerCount, maxPlayers, openSeatCount, takeoverSeatCount }) => (
             <li key={code}>
               <div className="table-meta">
                 <strong>{hostName}’s table</strong>
                 <span className="room-code">{code}</span>
               </div>
-              <p className="muted">{stageLabels[stage]} · {playerCount}/{MAX_PLAYERS} seats taken or reserved</p>
+              <p className="muted">{stageLabels[stage]} · {playerCount}/{maxPlayers} seats taken or reserved</p>
               {takeoverSeatCount > 0 && <p className="muted">{takeoverSeatCount === 1 ? 'A bot seat is' : `${takeoverSeatCount} bot seats are`} available for takeover</p>}
               <div className="actions">
                 {openSeatCount > 0 && (

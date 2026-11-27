@@ -1,6 +1,6 @@
 import { z } from 'zod'
 
-export const MAX_PLAYERS = 8
+export const MAX_PLAYERS = 16
 export const MAX_STARTING_STACK = 1_000_000
 export const LAST_LATE_SEATING_HAND = 3
 // Each eligible boundary can add at most one starting stack per chair to play.

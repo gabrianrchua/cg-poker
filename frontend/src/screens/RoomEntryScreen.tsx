@@ -1,4 +1,4 @@
-import { MAX_PLAYERS, type RoomEntry } from '@cg-poker/shared'
+import type { RoomEntry } from '@cg-poker/shared'
 import { useEffect, useState } from 'react'
 
 import { LateSeatDetails } from './LateSeatControls'
@@ -47,7 +47,7 @@ export function RoomEntryScreen({ code, online, disabled, commandError, onInspec
   const entry = lookup && 'entry' in lookup ? lookup.entry : null
   const lookupError = lookup && 'error' in lookup ? lookup.error : null
   const error = lookupError ?? commandError
-  const full = entry !== null && entry.playerCount >= MAX_PLAYERS
+  const full = entry !== null && entry.playerCount >= entry.maxPlayers
   const waiting = entry?.stage === 'waiting'
   const playing = entry?.stage === 'playing'
   const canJoin = waiting ? !full : entry?.lateSeating?.status === 'open'
@@ -58,7 +58,7 @@ export function RoomEntryScreen({ code, online, disabled, commandError, onInspec
       {error && <p role="alert" className="notice">{error}</p>}
       {entry && (
         <>
-          <p>{entry.playerCount} of {MAX_PLAYERS} seats {waiting ? 'filled' : 'taken or reserved'}.</p>
+          <p>{entry.playerCount} of {entry.maxPlayers} seats {waiting ? 'filled' : 'taken or reserved'}.</p>
           {entry.seats.length > 0 && (
             <ul className="seat-list" role="list" aria-label="Players">
               {entry.seats.map((seat) => (

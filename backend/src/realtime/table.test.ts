@@ -4,7 +4,7 @@ import type { Socket } from 'node:net'
 import { Duplex } from 'node:stream'
 
 import {
-  LobbyAcknowledgementSchema, PublicRoomsSchema, RoomUpdateSchema,
+  DEFAULT_MAX_PLAYERS, LobbyAcknowledgementSchema, MAX_PLAYERS, PublicRoomsSchema, RoomUpdateSchema,
   type BettingAction, type ClientToServerEvents, type LobbyCommandInput, type MatchSettings,
   type PublicRoom, type RoomSnapshot, type ServerToClientEvents,
 } from '@cg-poker/shared'
@@ -147,9 +147,9 @@ function wireServer(dealDeck = createDeck) {
   }
 }
 
-async function seatRoom(players: readonly Client[], watcher: Client) {
+async function seatRoom(players: readonly Client[], watcher: Client, maxPlayers = DEFAULT_MAX_PLAYERS) {
   const [host, ...guests] = players
-  expect((await host!.command({ type: 'room.create' })).ok).toBe(true)
+  expect((await host!.command({ type: 'room.create', maxPlayers })).ok).toBe(true)
   const { code } = host!.view()
   for (const player of guests) expect((await player.command({ type: 'room.enter', code, role: 'player' })).ok).toBe(true)
   expect((await watcher.command({ type: 'room.enter', code, role: 'spectator' })).ok).toBe(true)
@@ -196,7 +196,7 @@ test('the public lobby updates live, respects host visibility, and removes compl
     expect(await player!.command(publish)).toMatchObject({ ok: false, code: 'host-required' })
     expect(await host!.command(publish)).toMatchObject({ ok: true })
 
-    const waiting = { code, hostName: 'Sam', stage: 'waiting', playerCount: 2, openSeatCount: 6, takeoverSeatCount: 0 }
+    const waiting = { code, hostName: 'Sam', stage: 'waiting', playerCount: 2, maxPlayers: 8, openSeatCount: 6, takeoverSeatCount: 0 }
     await observer!.poll()
     expect(observer!.publicRooms()).toEqual([waiting])
     const lobbyViewer = await connect(server.http)
@@ -250,7 +250,7 @@ test('the directory stops updates after joining or unsubscribing and sends a fre
     await bootstrap(player, 'Lee')
     expect(player.publicRooms()).toBeUndefined()
 
-    const initial = { code, hostName: 'Sam', stage: 'waiting', playerCount: 1, openSeatCount: 7, takeoverSeatCount: 0 }
+    const initial = { code, hostName: 'Sam', stage: 'waiting', playerCount: 1, maxPlayers: 8, openSeatCount: 7, takeoverSeatCount: 0 }
     expect(await player.subscribe()).toEqual([initial])
     expect(await player.command({ type: 'room.enter', code, role: 'player', publicOnly: true })).toMatchObject({ ok: true })
     expect(player.view().self).toMatchObject({ role: 'player' })
@@ -589,18 +589,18 @@ test('a three-way all-in pays the side pot only to eligible seats and returns th
   }
 })
 
-test('an eight-seat table deals sixteen distinct private cards and keeps the ninth guest watching', async () => {
+test('a sixteen-seat table deals distinct cards through showdown and keeps an extra guest watching', async () => {
   const server = wireServer()
   try {
-    const { players, watcher } = await tableGuests(server.http, 8)
-    const code = await seatRoom(players, watcher)
+    const { players, watcher } = await tableGuests(server.http, MAX_PLAYERS)
+    const code = await seatRoom(players, watcher, MAX_PLAYERS)
     expect(await watcher.command({ type: 'room.inspect', code }))
-      .toMatchObject({ ok: true, result: { entry: { playerCount: 8, stage: 'waiting' } } })
+      .toMatchObject({ ok: true, result: { entry: { playerCount: MAX_PLAYERS, maxPlayers: MAX_PLAYERS, stage: 'waiting' } } })
     expect(await watcher.command({ type: 'room.enter', code, role: 'player' })).toMatchObject({ ok: false, code: 'room-full' })
     await startRoom(players, watcher, code)
     const initial = playing(watcher)
     expect(initial.self).toEqual({ role: 'spectator' })
-    expect(initial.table.players).toHaveLength(8)
+    expect(initial.table.players).toHaveLength(MAX_PLAYERS)
     const cards = new Set<string>()
     for (const [seatId, player] of players.entries()) {
       const { self, table } = playing(player)
@@ -610,9 +610,18 @@ test('an eight-seat table deals sixteen distinct private cards and keeps the nin
       expect(self.legalActions.length > 0).toBe(seatId === table.turn.seatId)
       for (const card of self.holeCards) cards.add(`${card.rank}:${card.suit}`)
     }
-    expect(cards.size).toBe(16)
-    await act(players, watcher, { kind: 'fold' })
+    expect(cards.size).toBe(2 * MAX_PLAYERS)
+    await act(players, watcher, { kind: 'all-in' })
     expect(playing(watcher).table.turn.seatId).toBe((initial.table.turn.seatId + 1) % players.length)
+    for (let index = 1; index < MAX_PLAYERS; index++) await act(players, watcher, { kind: 'call' })
+    const settled = watcher.view()
+    if (settled.stage !== 'between-hands' && settled.stage !== 'finished') throw new Error('Expected a settled hand.')
+    expect(settled.table.board).toHaveLength(5)
+    for (const card of settled.table.board) cards.add(`${card.rank}:${card.suit}`)
+    expect(cards.size).toBe(2 * MAX_PLAYERS + 5)
+    expect(settled.table.result.kind).toBe('showdown')
+    if (settled.table.result.kind === 'showdown') expect(settled.table.result.revealed).toHaveLength(MAX_PLAYERS)
+    expect(settled.table.players.reduce((sum, { stack }) => sum + stack, 0)).toBe(settled.match.totalChips)
   } finally {
     await server.close()
   }

@@ -1,8 +1,8 @@
-import { MAX_PLAYERS, type PublicRoom, type RoomEntry, type RoomSnapshot, type SettledTable } from '@cg-poker/shared'
+import type { PublicRoom, RoomEntry, RoomSnapshot, SettledTable } from '@cg-poker/shared'
 
 import { getLegalActions, rankBestHand } from '../game-engine/index.js'
 import {
-  canDealNext, findHost, findReservation, freeSeatId, lateSeatingOpen, retiredChips, roomStage,
+  canDealNext, findHost, findReservation, lateSeatingOpen, occupiedSeatCount, retiredChips, roomStage,
   seatDisplayName, totalChips, type BotSeat, type Guest, type HumanSeat, type Room, type RoomMatch, type Seat, type SeatReservation,
 } from './model.js'
 
@@ -11,7 +11,7 @@ function lateSeatAvailability(room: Room): RoomEntry['lateSeating'] {
   if (!match) return null
   const { startingStack } = room.settings
   if (!lateSeatingOpen(match)) return { status: 'closed', startingStack }
-  return { status: freeSeatId(room) === undefined ? 'full' : 'open', startingStack }
+  return { status: occupiedSeatCount(room) >= room.maxPlayers ? 'full' : 'open', startingStack }
 }
 
 function projectLateSeating(
@@ -24,10 +24,6 @@ function projectLateSeating(
   if (reservation === 'late-seat') return { ...availability, status: 'reserved' }
   if (previouslySeated) return { ...availability, status: 'ineligible' }
   return availability
-}
-
-function occupiedSeatCount(room: Room): number {
-  return room.seats.length + Array.from(room.reservations.values()).filter(({ kind }) => kind === 'late-seat').length
 }
 
 function availableBots(room: Room) {
@@ -50,7 +46,8 @@ export function projectPublicRoom(room: Room): PublicRoom | undefined {
     hostName: host.guest.displayName,
     stage,
     playerCount,
-    openSeatCount: !room.match || lateSeatingOpen(room.match) ? MAX_PLAYERS - playerCount : 0,
+    maxPlayers: room.maxPlayers,
+    openSeatCount: !room.match || lateSeatingOpen(room.match) ? room.maxPlayers - playerCount : 0,
     takeoverSeatCount: availableBots(room).length,
   }
 }
@@ -61,6 +58,7 @@ export function projectRoomEntry(room: Room, guest: Guest): RoomEntry {
     code: room.code,
     stage,
     playerCount: occupiedSeatCount(room),
+    maxPlayers: room.maxPlayers,
     seats: room.seats.filter(isSeatedPlayer).map((seat) => ({
       seatId: seat.seatId, displayName: seatDisplayName(seat), kind: seat.kind,
     })).sort((left, right) => left.seatId - right.seatId),
@@ -100,6 +98,7 @@ export function prepareRoomSnapshot(room: Room, spectatorCount: number): (guest:
   const common = {
     code: room.code,
     visibility: room.visibility,
+    maxPlayers: room.maxPlayers,
     revision: room.revision,
     lobbyVersion: room.lobbyVersion,
     settings: { ...room.settings },

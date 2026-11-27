@@ -26,9 +26,10 @@ async function continueAs(page: Page, displayName: string) {
   await page.getByRole('button', { name: 'Continue', exact: true }).click()
 }
 
-async function openRoom(host: Page, name: string) {
+async function openRoom(host: Page, name: string, maxPlayers?: number) {
   await host.goto('/')
   await continueAs(host, name)
+  if (maxPlayers !== undefined) await host.getByLabel('Max players').selectOption(String(maxPlayers))
   await host.getByRole('button', { name: 'Create room' }).click()
   await expect(host).toHaveURL(roomUrl)
   return host.url()
@@ -59,9 +60,9 @@ async function expectNoHorizontalScroll(page: Page) {
   expect(scrollWidth).toBe(width)
 }
 
-async function readyAll(players: readonly Page[]) {
+async function readyAll(players: readonly Page[], maxPlayers = 8) {
   await Promise.all(players.map(async (player, index) => {
-    await expect(player.getByRole('heading', { name: `Players ${players.length}/8` })).toBeVisible()
+    await expect(player.getByRole('heading', { name: `Players ${players.length}/${maxPlayers}` })).toBeVisible()
     await player.getByRole('button', { name: index === 0 ? hostReady : playerReady, exact: true }).click()
   }))
 }
@@ -159,11 +160,56 @@ test('an invite refreshes after another guest joins the last open seat', async (
   await expect(join(second)).toBeEnabled()
   await join(second).click()
 
-  await expect(second.getByRole('alert')).toHaveText('All eight seats are taken or reserved. You can still watch.')
+  await expect(second.getByRole('alert')).toHaveText('All seats are taken or reserved. You can still watch.')
   await expect(second.getByText('8 of 8 seats filled.')).toBeVisible()
   await expect(join(second)).toBeDisabled()
   await second.getByRole('button', { name: 'Watch', exact: true }).click()
   await expect(second.getByText('You’re watching this room.')).toBeVisible()
+})
+
+test('a host can resize a public lobby, dropping only extra bots', async ({ openGuest }) => {
+  const [host, first, second, visitor] = await Promise.all([openGuest(), openGuest(), openGuest(), openGuest()] as const)
+  await host.goto('/')
+  await continueAs(host, 'Sam')
+  await host.getByLabel('Room visibility').selectOption('public')
+  await host.getByLabel('Max players').selectOption('5')
+  await host.getByRole('button', { name: 'Create room' }).click()
+  await expect(host).toHaveURL(roomUrl)
+  const invite = host.url()
+  const code = new URL(invite).pathname.split('/').at(-1)!
+  await Promise.all([enterFromInvite(first, invite, 'Lee', 'player'), enterFromInvite(second, invite, 'Alex', 'player')])
+  await visitor.goto('/')
+  await continueAs(visitor, 'Jo')
+  const listing = visitor.getByRole('region', { name: 'Public rooms' }).getByRole('listitem').filter({ hasText: code })
+  await expect(listing).toContainText('3/5 seats taken or reserved')
+
+  const addBot = host.getByRole('button', { name: 'Add bot' })
+  await addBot.click()
+  await expect(host.getByRole('heading', { name: 'Players 4/5' })).toBeVisible()
+  await addBot.click()
+  await expect(addBot).toBeDisabled()
+  await expect(listing).toContainText('5/5 seats taken or reserved')
+
+  const limit = host.getByLabel('Max players')
+  await expect(limit.locator('option[value="2"]')).toHaveCount(0)
+  await expect(first.getByLabel('Max players')).toHaveCount(0)
+  await limit.selectOption('3')
+  await expect(first.getByRole('heading', { name: 'Players 3/3' })).toBeVisible()
+  await expect(second.getByRole('heading', { name: 'Players 3/3' })).toBeVisible()
+  await expect(host.getByRole('button', { name: /^Remove Bot/u })).toHaveCount(0)
+  await expect(listing).toContainText('3/3 seats taken or reserved')
+  await expect(listing.getByRole('button', { name: 'Join', exact: true })).toHaveCount(0)
+
+  await visitor.goto(invite)
+  await expect(visitor.getByText('3 of 3 seats filled.')).toBeVisible()
+  const join = visitor.getByRole('button', { name: 'Join as player' })
+  await expect(join).toBeDisabled()
+  await limit.selectOption('4')
+  await expect(host.getByRole('heading', { name: 'Players 3/4' })).toBeVisible()
+  await visitor.getByRole('button', { name: 'Check again' }).click()
+  await expect(visitor.getByText('3 of 4 seats filled.')).toBeVisible()
+  await join.click()
+  await expect(visitor.getByRole('heading', { name: 'Players 4/4' })).toBeVisible()
 })
 
 test('a room-code preview shows players and bots and refreshes after a takeover', async ({ openGuest }) => {
@@ -721,24 +767,26 @@ test('a mobile spectator sees the main pot and side pot from a three-way all-in'
   await expectNoHorizontalScroll(host)
 })
 
-test('eight guests can take seats and a ninth can watch the full table', async ({ openGuest }) => {
+test('sixteen guests can take seats and an extra guest can watch the full table', async ({ openGuest }) => {
   test.setTimeout(60_000)
   const [host, watcher, guests] = await Promise.all([
-    openGuest(), openGuest(), Promise.all(Array.from({ length: 7 }, () => openGuest())),
+    openGuest({ viewport: { width: 320, height: 640 } }),
+    openGuest({ viewport: { width: 320, height: 640 } }),
+    Promise.all(Array.from({ length: 15 }, () => openGuest())),
   ] as const)
-  const invite = await openRoom(host, 'Host')
+  const invite = await openRoom(host, 'Host', 16)
   await Promise.all(guests.map((guest, index) => enterFromInvite(guest, invite, 'Guest ' + (index + 1), 'player')))
   await watcher.goto(invite)
-  await continueAs(watcher, 'Ninth guest')
+  await continueAs(watcher, 'Extra guest')
   await expect(watcher.getByText('All seats are taken. You can still watch.')).toBeVisible()
   await expect(watcher.getByRole('button', { name: 'Join as player' })).toBeDisabled()
   await watcher.getByRole('button', { name: 'Watch', exact: true }).click()
-  await expect(watcher.getByRole('heading', { name: 'Players 8/8' })).toBeVisible()
+  await expect(watcher.getByRole('heading', { name: 'Players 16/16' })).toBeVisible()
   await expect(watcher.getByRole('button', { name: 'Take a seat' })).toHaveCount(0)
 
   const players = [host, ...guests]
-  await readyAll(players)
-  await expect(watcher.getByRole('region', { name: 'Players' }).getByRole('listitem')).toHaveCount(8)
+  await readyAll(players, 16)
+  await expect(watcher.getByRole('region', { name: 'Players' }).getByRole('listitem')).toHaveCount(16)
   for (const page of players) {
     await expect(page.getByRole('region', { name: 'Your cards' }).getByRole('img', { name: cardName })).toHaveCount(2)
   }
@@ -749,4 +797,5 @@ test('eight guests can take seats and a ninth can watch the full table', async (
   await expect(folded).toHaveCSS('background-color', 'rgb(244, 246, 245)')
   await expect(watcher.getByRole('region', { name: 'Your cards' })).toHaveCount(0)
   await expectNoHorizontalScroll(watcher)
+  await expectNoHorizontalScroll(host)
 })

@@ -239,7 +239,7 @@ input, select {
   width: 100%;
 }
 
-.visibility-field {
+.select-field {
   display: grid;
   gap: 0.25rem;
 }
