@@ -2,20 +2,28 @@ import { MAX_PLAYERS, type PublicRoom, type RoomEntry, type RoomSnapshot, type S
 
 import { getLegalActions } from '../game-engine/index.js'
 import {
-  canDealNext, canStart, findHost, findReservation, findSeat, freeSeatId, lateSeatingOpen, retiredChips, roomStage,
-  seatDisplayName, totalChips, type BotSeat, type Guest, type Room,
+  canDealNext, canStart, findHost, findReservation, freeSeatId, lateSeatingOpen, retiredChips, roomStage,
+  seatDisplayName, totalChips, type BotSeat, type Guest, type HumanSeat, type Room, type RoomMatch, type SeatReservation,
 } from './model.js'
 
-function projectLateSeating(room: Room, guest: Guest): RoomEntry['lateSeating'] {
+function lateSeatAvailability(room: Room): RoomEntry['lateSeating'] {
   const { match } = room
   if (!match) return null
-  const reservation = findReservation(room, guest)?.[1]
-  if (reservation?.kind === 'takeover') return null
   const { startingStack } = room.settings
   if (!lateSeatingOpen(match)) return { status: 'closed', startingStack }
-  if (reservation) return { status: 'reserved', startingStack }
-  if (match.seatedGuests.has(guest)) return { status: 'ineligible', startingStack }
   return { status: freeSeatId(room) === undefined ? 'full' : 'open', startingStack }
+}
+
+function projectLateSeating(
+  availability: RoomEntry['lateSeating'],
+  reservation: SeatReservation['kind'] | undefined,
+  previouslySeated: boolean | undefined,
+): RoomEntry['lateSeating'] {
+  if (!availability || reservation === 'takeover') return null
+  if (availability.status === 'closed') return availability
+  if (reservation === 'late-seat') return { ...availability, status: 'reserved' }
+  if (previouslySeated) return { ...availability, status: 'ineligible' }
+  return availability
 }
 
 function occupiedSeatCount(room: Room): number {
@@ -49,17 +57,38 @@ export function projectRoomEntry(room: Room, guest: Guest): RoomEntry {
     code: room.code,
     stage,
     playerCount: occupiedSeatCount(room),
-    lateSeating: projectLateSeating(room, guest),
+    lateSeating: projectLateSeating(lateSeatAvailability(room), findReservation(room, guest)?.[1].kind, room.match?.seatedGuests.has(guest)),
     takeoverSeats: stage === 'finished' || room.match?.eliminatedGuests.has(guest) ? []
       : availableBots(room).map((seat) => ({ seatId: seat.seatId, displayName: seat.displayName })),
   }
 }
 
-export function projectRoom(room: Room, guest: Guest): RoomSnapshot {
-  const seat = findSeat(room, guest)
+export function prepareRoomSnapshot(room: Room, spectatorCount: number): (guest: Guest) => RoomSnapshot {
   const seated = room.seats.filter((seat) => seat.kind === 'bot' || !seat.withdrawal)
   const host = findHost(room)
   const { match, replacement } = room
+  const seatsByGuest = new Map<Guest, HumanSeat>()
+  for (const seat of seated) {
+    if (seat.kind === 'human') seatsByGuest.set(seat.guest, seat)
+  }
+  const reservationsByGuest = new Map<Guest, SeatReservation['kind']>()
+  const takeovers: [number, Guest][] = []
+  for (const [seatId, { kind, guest }] of room.reservations) {
+    reservationsByGuest.set(guest, kind)
+    if (kind === 'takeover') takeovers.push([seatId, guest])
+  }
+  const lateSeating = lateSeatAvailability(room)
+  const vote = replacement && {
+    eligible: replacement.eligible,
+    approvals: replacement.approvals,
+    summary: {
+      proposalId: replacement.proposalId,
+      targetSeatId: replacement.target.seatId,
+      proposerSeatId: replacement.proposerSeatId,
+      approvalCount: replacement.approvals.size,
+      requiredApprovals: replacement.eligible.size,
+    },
+  }
 
   const common = {
     code: room.code,
@@ -78,41 +107,59 @@ export function projectRoom(room: Room, guest: Guest): RoomSnapshot {
       nextHandStack: match?.hand.settlement && (!match.hand.participants.has(player.seatId) || match.hand.departures.has(player.seatId))
         ? match.nextStacks.get(player.seatId) ?? null : null,
     })).sort((left, right) => left.seatId - right.seatId),
-    spectatorCount: Array.from(room.spectators).filter((spectator) => spectator.connectionId !== undefined).length,
-    canTakeOver: !seat && !match?.outcome && !match?.eliminatedGuests.has(guest)
-      && findReservation(room, guest)?.[1].kind !== 'late-seat',
-    takeovers: [...room.reservations].flatMap(([seatId, { kind, guest: requester }]) => kind === 'takeover'
-      ? [{ seatId, isMine: guest === requester }] : []),
-    lateSeating: projectLateSeating(room, guest),
-    replacement: replacement && {
-      proposalId: replacement.proposalId,
-      targetSeatId: replacement.target.seatId,
-      proposerSeatId: replacement.proposerSeatId,
-      approvalCount: replacement.approvals.size,
-      requiredApprovals: replacement.eligible.size,
-      voter: !seat || !replacement.eligible.has(seat.seatId) ? 'ineligible' as const
-        : replacement.approvals.has(seat.seatId) ? 'approved' as const : 'eligible' as const,
-    },
+    spectatorCount,
   }
-  const spectator = { role: 'spectator' } as const
-  if (!match) {
+
+  function projectRecipient(guest: Guest, seat: HumanSeat | undefined) {
+    const reservation = reservationsByGuest.get(guest)
     return {
-      ...common,
-      stage: 'waiting',
-      self: seat ? { role: 'player', seatId: seat.seatId, canStart: canStart(room, guest) } : spectator,
+      canTakeOver: !seat && !match?.outcome && !match?.eliminatedGuests.has(guest) && reservation !== 'late-seat',
+      takeovers: takeovers.map(([seatId, requester]) => ({ seatId, isMine: guest === requester })),
+      lateSeating: projectLateSeating(lateSeating, reservation, match?.seatedGuests.has(guest)),
+      replacement: vote && {
+        ...vote.summary,
+        voter: !seat || !vote.eligible.has(seat.seatId) ? 'ineligible' as const
+          : vote.approvals.has(seat.seatId) ? 'approved' as const : 'eligible' as const,
+      },
     }
   }
 
+  const spectator = { role: 'spectator' } as const
+  if (!match) {
+    const readyToStart = host !== undefined && canStart(room, host.guest)
+    return (guest) => {
+      const seat = seatsByGuest.get(guest)
+      return {
+        ...common,
+        ...projectRecipient(guest, seat),
+        stage: 'waiting',
+        self: seat ? { role: 'player', seatId: seat.seatId, canStart: seat === host && readyToStart } : spectator,
+      }
+    }
+  }
+
+  const shared = projectMatch(room, match)
+  const { hand } = match
+  return (guest) => {
+    const seat = seatsByGuest.get(guest)
+    const own = seat && hand.handId > seat.seatedAfterHand ? hand.state.players.find(({ seatId }) => seatId === seat.seatId) : undefined
+    const player = own && {
+      role: 'player' as const,
+      seatId: own.seatId,
+      holeCards: own.holeCards,
+      legalActions: getLegalActions(hand.state, own.seatId),
+    }
+    const fields = projectRecipient(guest, seat)
+    if (shared.stage === 'playing') return { ...common, ...fields, ...shared, self: player ?? spectator }
+    const self = player ?? (seat ? { role: 'player' as const, seatId: seat.seatId, holeCards: null, legalActions: [] } : spectator)
+    return { ...common, ...fields, ...shared, self }
+  }
+}
+
+function projectMatch(room: Room, match: RoomMatch) {
   const { hand } = match
   const { state, settlement } = hand
   const progress = { totalChips: totalChips(match), retiredChips: retiredChips(match), exits: [...match.exits], lateEntries: [...match.lateEntries] }
-  const own = seat && hand.handId > seat.seatedAfterHand ? state.players.find(({ seatId }) => seatId === seat.seatId) : undefined
-  const self = own ? {
-    role: 'player' as const,
-    seatId: own.seatId,
-    holeCards: own.holeCards,
-    legalActions: getLegalActions(state, own.seatId),
-  } : spectator
   const table = {
     handId: hand.handId,
     positions: state.positions,
@@ -150,21 +197,17 @@ export function projectRoom(room: Room, guest: Guest): RoomSnapshot {
           })),
         }
     const settled = {
-      ...common,
-      self: seat && !own ? { role: 'player' as const, seatId: seat.seatId, holeCards: null, legalActions: [] } : self,
       match: progress,
       table: { ...table, result, pots: settlement.pots, refund: settlement.refund },
     }
     return match.outcome
-      ? { ...settled, stage: 'finished', outcome: match.outcome }
-      : { ...settled, stage: 'between-hands', canDealNext: canDealNext(room) }
+      ? { ...settled, stage: 'finished' as const, outcome: match.outcome }
+      : { ...settled, stage: 'between-hands' as const, canDealNext: canDealNext(room) }
   }
 
   if (state.phase.kind !== 'betting') throw new Error('A completed hand needs settlement.')
   return {
-    ...common,
-    stage: 'playing',
-    self,
+    stage: 'playing' as const,
     match: progress,
     table: {
       ...table,

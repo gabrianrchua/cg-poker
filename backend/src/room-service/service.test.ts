@@ -7,6 +7,7 @@ import { afterEach, expect, test, vi } from 'vitest'
 
 import { createDeck, type Card } from '../game-engine/index.js'
 import { LobbyService } from './service.js'
+import * as views from './views.js'
 
 function createLobby(dealDeck = createDeck) {
   const snapshots = new Map<string, RoomSnapshot | null>()
@@ -85,6 +86,60 @@ function createMatch(seatCount: number, dealDeck?: typeof createDeck) {
 }
 
 afterEach(() => vi.useRealTimers())
+
+test('adding a spectator counts connected viewers and builds the shared table once', () => {
+  const prepare = vi.spyOn(views, 'prepareRoomSnapshot')
+  const { lobby, code, guest, send, table } = createMatch(2)
+  try {
+    const disconnected = table()
+    lobby.disconnect('watcher')
+    const spectators = Array.from({ length: 8 }, (_, index) => `spectator-${index}`)
+    const watch = { type: 'room.enter', code, role: 'spectator' } as const
+    for (const name of spectators.slice(0, -1)) {
+      guest(name)
+      expect(send(name, watch).ok).toBe(true)
+    }
+    const reserver = spectators[0]!
+    expect(send(reserver, { ...watch, role: 'player' }).ok).toBe(true)
+
+    const [room] = prepare.mock.lastCall!
+    const iterate = vi.spyOn(room.spectators, Symbol.iterator)
+    try {
+      prepare.mockClear()
+      const newSpectator = spectators.at(-1)!
+      guest(newSpectator)
+      expect(send(newSpectator, watch).ok).toBe(true)
+      expect(iterate).toHaveBeenCalledTimes(1)
+      expect(prepare).toHaveBeenCalledTimes(1)
+      expect(prepare).toHaveBeenCalledWith(room, spectators.length)
+
+      const snapshot = table(newSpectator)
+      const shared = { revision: snapshot.revision, spectatorCount: spectators.length, table: snapshot.table }
+      for (const spectator of spectators) {
+        const received = table(spectator)
+        expect(received).toMatchObject(shared)
+        expect(received.self).toEqual({ role: 'spectator' })
+      }
+      expect(table(reserver).lateSeating).toMatchObject({ status: 'reserved' })
+      expect(snapshot.lateSeating).toMatchObject({ status: 'open' })
+      const deck = createDeck()
+      expect(table('player-0')).toMatchObject({
+        ...shared,
+        self: { role: 'player', seatId: 0, holeCards: [deck[1], deck[3]], legalActions: expect.arrayContaining([{ kind: 'fold' }]) },
+      })
+      expect(table('player-1')).toMatchObject({
+        ...shared,
+        self: { role: 'player', seatId: 1, holeCards: [deck[0], deck[2]], legalActions: [] },
+      })
+      expect(table()).toBe(disconnected)
+    } finally {
+      iterate.mockRestore()
+    }
+  } finally {
+    prepare.mockRestore()
+    lobby.dispose()
+  }
+})
 
 test('only the ready host can deal, and a settings change invalidates earlier confirmations', () => {
   const { lobby, send, guest, view } = createLobby()

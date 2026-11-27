@@ -62,7 +62,7 @@ export interface ReplacementProposal {
   readonly approvals: Set<number>
 }
 
-interface SeatReservation {
+export interface SeatReservation {
   readonly kind: 'takeover' | 'late-seat'
   readonly guest: Guest
 }

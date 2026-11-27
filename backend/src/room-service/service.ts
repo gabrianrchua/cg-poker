@@ -26,7 +26,7 @@ import {
   retiredChips, seatDisplayName, totalChips,
   type BotSeat, type Guest, type HumanSeat, type ReplacementProposal, type Room, type RoomHand, type RoomMatch, type Seat,
 } from './model.js'
-import { projectPublicRoom, projectRoom, projectRoomEntry } from './views.js'
+import { prepareRoomSnapshot, projectPublicRoom, projectRoomEntry } from './views.js'
 
 const SEAT_RECONNECT_MS = 60_000
 const IDLE_ROOM_MS = 15 * 60_000
@@ -688,15 +688,25 @@ export class LobbyService {
   #publish(room: Room): void {
     if (room.match) assertChipSupply(room.match)
     room.revision++
-    if (room.seats.some((seat) => seat.kind === 'human' && !seat.withdrawal && seat.guest.connectionId !== undefined)) {
+    const recipients = seatedGuests(room).filter((guest) => guest.connectionId !== undefined)
+    if (recipients.length > 0) {
       clearTimeout(room.expiry)
       room.expiry = undefined
     } else {
       room.expiry ??= setTimeout(() => this.#expireRoom(room), IDLE_ROOM_MS).unref()
     }
 
-    for (const guest of roomGuests(room)) {
-      if (guest.connectionId) this.#sendSnapshot(guest.connectionId, projectRoom(room, guest))
+    let spectatorCount = 0
+    for (const spectator of room.spectators) {
+      if (spectator.connectionId === undefined) continue
+      spectatorCount++
+      recipients.push(spectator)
+    }
+    if (recipients.length > 0) {
+      const snapshotFor = prepareRoomSnapshot(room, spectatorCount)
+      for (const guest of recipients) {
+        if (guest.connectionId) this.#sendSnapshot(guest.connectionId, snapshotFor(guest))
+      }
     }
     this.#onPublicRoomChange?.(room.code, projectPublicRoom(room))
     this.#scheduleBotTurn(room)
@@ -734,7 +744,7 @@ export class LobbyService {
     clearTimeout(room.botTurn?.timer)
     this.#rooms.delete(room.code)
     this.#onPublicRoomChange?.(room.code, undefined)
-    for (const guest of roomGuests(room)) {
+    for (const guest of [...seatedGuests(room), ...room.spectators]) {
       guest.room = undefined
       if (guest.connectionId) this.#sendSnapshot(guest.connectionId, null)
       else this.#forgetGuest(guest)
@@ -748,11 +758,8 @@ function newBotSeat(room: Room, seatId: number): BotSeat {
   return { kind: 'bot', seatId, displayName: `Bot ${number}` }
 }
 
-function roomGuests(room: Room): Guest[] {
-  return [
-    ...room.seats.filter((seat): seat is HumanSeat => seat.kind === 'human' && !seat.withdrawal).map((seat) => seat.guest),
-    ...room.spectators,
-  ]
+function seatedGuests(room: Room): Guest[] {
+  return room.seats.filter((seat): seat is HumanSeat => seat.kind === 'human' && !seat.withdrawal).map((seat) => seat.guest)
 }
 
 function assertChipSupply(match: RoomMatch): void {
