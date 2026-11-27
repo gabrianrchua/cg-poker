@@ -254,6 +254,7 @@ test('two players deal again and finish the match while a third browser watches'
   await deal.click()
   for (const page of [host, player, watcher]) {
     await expect(page.getByRole('heading', { name: 'Poker table' })).toBeVisible()
+    await expect(page.locator('html')).toHaveCSS('background-color', 'rgb(255, 255, 255)')
   }
   const call = { name: 'Call 10', exact: true }
   const button = await actingGuest([host, player])

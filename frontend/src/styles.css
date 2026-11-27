@@ -1,14 +1,21 @@
 :root {
-  color-scheme: dark;
+  color-scheme: light;
   font-family: system-ui, sans-serif;
-  color: #f6f7f2;
-  background-color: #112c25;
+  color: var(--text);
+  background-color: var(--panel);
   font-synthesis: none;
   line-height: 1.5;
-  --muted: #bed3c7;
-  --panel: #19392f;
-  --border: #527164;
-  --accent: #f1d48c;
+  --text: #17211d;
+  --muted: #56645d;
+  --panel: #fff;
+  --surface-muted: #f4f6f5;
+  --border: #d7ded9;
+  --control-border: #7e8b84;
+  --accent: #12654f;
+  --accent-hover: #0d543f;
+  --accent-subtle: #e2f0eb;
+  --on-accent: #fff;
+  --red: #a42435;
 }
 
 *, *::before, *::after {
@@ -51,22 +58,36 @@ button {
   border: 1px solid transparent;
   padding: 0.5rem 0.85rem;
   background: var(--accent);
-  color: #202515;
+  color: var(--on-accent);
   font-weight: 650;
   cursor: pointer;
 }
 
-button.secondary, .text-button {
-  border-color: var(--border);
-  color: inherit;
-  background: transparent;
+button:hover:not(:disabled) {
+  background-color: var(--accent-hover);
+}
+
+button.secondary {
+  border-color: var(--control-border);
+  color: var(--text);
+  background: var(--panel);
+}
+
+button.secondary:hover:not(:disabled) {
+  background-color: var(--surface-muted);
 }
 
 .text-button {
-  border-color: transparent;
   padding-inline: 0;
+  color: var(--accent);
+  background: transparent;
   text-decoration: underline;
   text-underline-offset: 0.2em;
+}
+
+.text-button:hover:not(:disabled) {
+  color: var(--accent-hover);
+  background-color: transparent;
 }
 
 button:disabled, input:disabled, select:disabled {
@@ -76,15 +97,20 @@ button:disabled, input:disabled, select:disabled {
 
 input, select {
   width: 100%;
-  border: 1px solid var(--border);
+  border: 1px solid var(--control-border);
   padding: 0.5rem 0.7rem;
   color: inherit;
-  background: #10291f;
+  background: var(--panel);
 }
 
 :focus-visible {
-  outline: 2px solid #fff6d6;
+  outline: 2px solid var(--accent);
   outline-offset: 3px;
+}
+
+::selection {
+  color: var(--on-accent);
+  background: var(--accent);
 }
 
 .shell {
@@ -127,6 +153,11 @@ input, select {
   padding-inline-start: 0.75rem;
 }
 
+[role='alert'] {
+  color: var(--red);
+  border-inline-start-color: var(--red);
+}
+
 .actions, .invite {
   display: flex;
   flex-wrap: wrap;
@@ -146,6 +177,10 @@ input, select {
 .room-code, .code-input {
   font-family: ui-monospace, monospace;
   letter-spacing: 0.08em;
+}
+
+.room-code {
+  color: var(--accent);
 }
 
 .code-input {
@@ -206,7 +241,7 @@ input, select {
 }
 
 .board-panel {
-  background: #1a4839;
+  background: var(--surface-muted);
 }
 
 .table-meta, .seat-status {
@@ -232,22 +267,22 @@ input, select {
   justify-items: center;
   width: clamp(2rem, 12vw, 3.6rem);
   aspect-ratio: 5 / 7;
-  border: 1px solid #e4dfd3;
+  border: 1px solid var(--control-border);
   border-radius: 0.35rem;
-  background: #fcf9f1;
-  color: #142720;
+  background: var(--panel);
+  color: var(--text);
   font-size: clamp(1rem, 5vw, 1.65rem);
   font-weight: 750;
   line-height: 1.05;
 }
 
 .red-card {
-  color: #a42435;
+  color: var(--red);
 }
 
 .empty-card {
-  border: 1px dashed var(--border);
-  background: #183a2f;
+  border-style: dashed;
+  background: transparent;
 }
 
 .table-list {
@@ -272,6 +307,7 @@ input, select {
 
 .table-seats .acting-seat {
   border-color: var(--accent);
+  background: var(--accent-subtle);
 }
 
 .wager-form {
