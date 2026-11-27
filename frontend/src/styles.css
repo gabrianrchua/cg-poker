@@ -128,6 +128,18 @@ input, select {
   gap: 0.75rem;
 }
 
+.home-title {
+  display: flex;
+  align-items: center;
+  gap: 0.25em;
+}
+
+.home-title img {
+  flex: none;
+  width: 0.85em;
+  height: 0.85em;
+}
+
 .hand-help-button {
   width: 2.75rem;
   flex-shrink: 0;

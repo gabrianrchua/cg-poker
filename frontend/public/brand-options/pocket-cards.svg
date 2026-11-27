@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <title>Pocket Cards</title>
+  <rect width="64" height="64" rx="16" fill="#12654f"/>
+  <rect x="13" y="14" width="24" height="34" rx="5" fill="#a7d6c4" transform="rotate(-19 25 31)"/>
+  <g transform="rotate(13 38 33)">
+    <rect x="24" y="14" width="28" height="38" rx="6" fill="#fff8ec" stroke="#12654f" stroke-width="2.5"/>
+    <path d="m38 23 8 10-8 10-8-10Z" fill="#a42435"/>
+  </g>
+</svg>

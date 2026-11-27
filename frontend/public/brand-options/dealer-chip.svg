@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <title>Dealer Chip</title>
+  <circle cx="32" cy="32" r="31" fill="#193a31"/>
+  <circle cx="32" cy="32" r="26.5" fill="none" stroke="#f2c477" stroke-width="8" stroke-dasharray="12 15.75" transform="rotate(-103 32 32)"/>
+  <circle cx="32" cy="32" r="18.5" fill="none" stroke="#f2c477" stroke-width="2"/>
+  <path d="M32 20c-4 5-10.5 8.1-10.5 14a5.5 5.5 0 0 0 9 4.2c-.4 2.3-1.6 4-3.2 5.8h9.4c-1.6-1.8-2.8-3.5-3.2-5.8a5.5 5.5 0 0 0 9-4.2C42.5 28.1 36 25 32 20Z" fill="#fff8ec"/>
+</svg>

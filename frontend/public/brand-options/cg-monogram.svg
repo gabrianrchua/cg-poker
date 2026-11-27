@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <title>CG Monogram</title>
+  <rect width="64" height="64" rx="16" fill="#17211d"/>
+  <path d="M30 22a12 12 0 1 0 0 20" fill="none" stroke="#fff8ec" stroke-width="6" stroke-linecap="round"/>
+  <path d="M51 22a12 12 0 1 0 2 18v-7h-8" fill="none" stroke="#a7d6c4" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

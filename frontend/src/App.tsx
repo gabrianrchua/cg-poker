@@ -18,6 +18,7 @@ export function App() {
   const online = status === 'online'
   const disabled = !online || busy
   const currentCode = room?.code
+  const isHome = !room && route.kind === 'home'
 
   useEffect(() => {
     function updatePath() {
@@ -69,11 +70,16 @@ export function App() {
   return (
     <main className="shell">
       <header className="app-header">
-        {room ? <p className="brand">CG Poker</p> : <h1>CG Poker</h1>}
+        {room ? <p className="brand">CG Poker</p> : (
+          <h1 className={isHome ? 'home-title' : undefined}>
+            {isHome && <img src="/brand-options/pocket-cards.svg" alt="" width={48} height={48} />}
+            CG Poker
+          </h1>
+        )}
         <HandRankHelp />
       </header>
       {room?.stage === 'waiting' && <h1>Waiting room</h1>}
-      {!room && route.kind === 'home' && <p className="intro">Play no-limit Texas Hold’em with friends or bots using virtual chips.</p>}
+      {isHome && <p className="intro">Play no-limit Texas Hold’em with friends or bots using virtual chips.</p>}
       {!online && (
         <p role="status" className="notice">{status === 'connecting'
           ? 'Connecting to the lobby…'
