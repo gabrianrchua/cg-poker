@@ -35,7 +35,7 @@ export function RoomInvite({ room, disabled, onCommand }: {
           <RoomVisibilityField visibility={visibility} disabled={disabled}
             onChange={(next) => onCommand({ type: 'room.set-visibility', code, visibility: next })} />
         ) : <span className="muted">{visibility === 'private' ? 'Private room' : room.stage === 'finished' ? 'Public listing ended' : 'Public room'}</span>}
-        <button type="button" className="secondary" onClick={() => void copy()}>Copy invite link</button>
+        <button type="button" className="secondary" disabled={disabled} onClick={() => void copy()}>Copy invite link</button>
       </div>
       {copyStatus === 'copied' && <span role="status">Invite link copied.</span>}
       {copyStatus === 'manual' && (

@@ -5,13 +5,15 @@ import { LateSeatDetails } from './LateSeatControls'
 
 type Lookup = { entry: RoomEntry } | { error: string }
 
-export function RoomEntryScreen({ code, online, disabled, onInspect, onEnter, onTakeover }: {
+export function RoomEntryScreen({ code, online, disabled, commandError, onInspect, onEnter, onTakeover, onClearError }: {
   code: string
   online: boolean
   disabled: boolean
+  commandError: string | null
   onInspect: (code: string) => Promise<RoomEntry>
-  onEnter: (role: 'player' | 'spectator') => void
-  onTakeover: (seatId: number) => void
+  onEnter: (role: 'player' | 'spectator') => Promise<boolean>
+  onTakeover: (seatId: number) => Promise<boolean>
+  onClearError: () => void
 }) {
   const [lookup, setLookup] = useState<Lookup | null>(null)
   const [attempt, setAttempt] = useState(0)
@@ -27,50 +29,59 @@ export function RoomEntryScreen({ code, online, disabled, onInspect, onEnter, on
     return () => { ignore = true }
   }, [code, online, onInspect, attempt])
 
-  if (!lookup) return <p role="status">Looking for room {code}…</p>
-
-  function checkAgain() {
+  function refresh() {
+    setLookup(null)
     setAttempt((number) => number + 1)
   }
 
-  if ('error' in lookup) {
-    return (
-      <section className="panel">
-        <p role="alert">{lookup.error}</p>
-        <div className="actions">
-          <button type="button" className="secondary" disabled={disabled} onClick={checkAgain}>Check again</button>
-          <a href="/">Back to rooms</a>
-        </div>
-      </section>
-    )
+  function checkAgain() {
+    onClearError()
+    refresh()
   }
 
-  const { entry } = lookup
-  const full = entry.playerCount >= MAX_PLAYERS
-  const waiting = entry.stage === 'waiting'
-  const playing = entry.stage === 'playing'
-  const canJoin = waiting ? !full : entry.lateSeating?.status === 'open'
+  async function refreshOnRejection(request: Promise<boolean>) {
+    if (!await request) refresh()
+  }
+
+  const entry = lookup && 'entry' in lookup ? lookup.entry : null
+  const lookupError = lookup && 'error' in lookup ? lookup.error : null
+  const error = lookupError ?? commandError
+  const full = entry !== null && entry.playerCount >= MAX_PLAYERS
+  const waiting = entry?.stage === 'waiting'
+  const playing = entry?.stage === 'playing'
+  const canJoin = waiting ? !full : entry?.lateSeating?.status === 'open'
   return (
     <section className="panel">
-      <h2>Room <span className="room-code">{entry.code}</span></h2>
-      <p>{entry.playerCount} of {MAX_PLAYERS} seats {waiting ? 'filled' : 'taken or reserved'}.</p>
-      {waiting && full && entry.takeoverSeats.length === 0 && <p>All seats are taken. You can still watch.</p>}
-      {entry.lateSeating && <LateSeatDetails seating={entry.lateSeating} playing={playing} />}
+      <h2>Room <span className="room-code">{code}</span></h2>
+      {!lookup && <p role="status">Checking room availability…</p>}
+      {error && <p role="alert" className="notice">{error}</p>}
+      {entry && (
+        <>
+          <p>{entry.playerCount} of {MAX_PLAYERS} seats {waiting ? 'filled' : 'taken or reserved'}.</p>
+          {waiting && full && entry.takeoverSeats.length === 0 && <p>All seats are taken. You can still watch.</p>}
+          {entry.lateSeating && <LateSeatDetails seating={entry.lateSeating} playing={playing} />}
+        </>
+      )}
       <div className="actions">
-        <button type="button" disabled={disabled || !canJoin} onClick={() => onEnter('player')}>
-          {playing && canJoin ? 'Reserve open seat' : 'Join as player'}
-        </button>
-        <button type="button" className="secondary" disabled={disabled} onClick={() => onEnter('spectator')}>Watch</button>
-        {full && (waiting || entry.lateSeating?.status === 'full') && (
-          <button type="button" className="secondary" disabled={disabled} onClick={checkAgain}>Check again</button>
+        {entry && (
+          <>
+            <button type="button" disabled={disabled || !canJoin} onClick={() => void refreshOnRejection(onEnter('player'))}>
+              {playing && canJoin ? 'Reserve open seat' : 'Join as player'}
+            </button>
+            <button type="button" className="secondary" disabled={disabled} onClick={() => void refreshOnRejection(onEnter('spectator'))}>Watch</button>
+          </>
         )}
+        <button type="button" className="secondary" disabled={disabled || !lookup} onClick={checkAgain}>
+          Check again
+        </button>
+        {lookupError && <a href="/">Back to rooms</a>}
       </div>
-      {entry.takeoverSeats.length > 0 && (
+      {entry && entry.takeoverSeats.length > 0 && (
         <>
           {entry.stage === 'playing' && <p>Reserve a bot to take over after this hand.</p>}
           <div className="actions">
             {entry.takeoverSeats.map(({ seatId, displayName }) => (
-              <button key={seatId} type="button" className="secondary" disabled={disabled} onClick={() => onTakeover(seatId)}>
+              <button key={seatId} type="button" className="secondary" disabled={disabled} onClick={() => void refreshOnRejection(onTakeover(seatId))}>
                 {entry.stage === 'playing' ? 'Reserve' : 'Take over'} {displayName}
               </button>
             ))}

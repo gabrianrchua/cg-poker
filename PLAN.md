@@ -74,10 +74,10 @@ All eight Playwright tests passed across dev and production, and all four passed
 ### Correctness and player experience
 
 - [x] **High · Enforce elimination after an all-in departure.** At settlement, mark a guest who finishes with zero chips as ineligible for bot takeover even if they left during the hand. Recheck eligibility when applying reservations. Test both a reservation made before payout and a takeover requested afterward by the same guest.
-- [ ] **Medium · Refresh stale invites.** Refresh seat availability after a rejected join or takeover and offer “Check again” on every invite. Verify with two browsers that when one guest claims the last seat or bot, the other sees the updated choices after a rejected request.
-- [ ] **Medium · Keep the table visible during reconnection.** Show the last board with actions disabled and a reconnecting status. Verify that reconnecting within the grace period restores the current state and that an expired session or another tab taking control clears the old private view.
-- [ ] **Medium · Preserve keyboard focus across betting turns.** If a focused betting control disappears after an action, move focus to a stable turn-status element with the next legal controls reachable in tab order. Verify that a player can complete two successive turns using only the keyboard.
-- [ ] **Low · Call with an unbeatable shared board.** Teach the bot to recognize a guaranteed tie. Test that it calls a river bet with a royal flush on the board and can still fold when an opponent could beat the board.
+- [x] **Medium · Refresh stale invites.** Refresh seat availability after a rejected join or takeover and offer “Check again” on every invite. Verify with two browsers that when one guest claims the last seat or bot, the other sees the updated choices after a rejected request.
+- [x] **Medium · Keep the table visible during reconnection.** Show the last board with actions disabled and a reconnecting status. Verify that reconnecting within the grace period restores the current state and that an expired session or another tab taking control clears the old private view.
+- [x] **Medium · Preserve keyboard focus across betting turns.** If a focused betting control disappears after an action, move focus to a stable turn-status element with the next legal controls reachable in tab order. Verify that a player can complete two successive turns using only the keyboard.
+- [x] **Low · Call with an unbeatable shared board.** Teach the bot to recognize a guaranteed tie. Test that it calls a river bet with a royal flush on the board and can still fold when an opponent could beat the board.
 
 ### Architecture and design
 

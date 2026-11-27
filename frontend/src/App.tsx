@@ -79,11 +79,12 @@ export function App() {
             ? 'Connection lost. Reconnecting…'
             : 'This tab was disconnected. Reload to reconnect.'}</p>
       )}
-      {error && <p role="alert" className="notice">{error}</p>}
+      {error && (room || route.kind !== 'room' || !guest) && <p role="alert" className="notice">{error}</p>}
       {room ? (
         room.stage === 'waiting'
           ? <LobbyScreen room={room} disabled={disabled} onCommand={(input) => void command(input)} onLeave={leaveRoom} />
-          : <TableScreen room={room} disabled={disabled} onCommand={(input) => void command(input)} onLeave={leaveRoom} />
+          : <TableScreen room={room} online={online} disabled={disabled}
+              onCommand={(input) => void command(input)} onLeave={leaveRoom} />
       ) : route.kind === 'invalid' ? (
         <p className="notice">This room link is invalid. <a href="/">Back to rooms</a></p>
       ) : !guest ? (
@@ -93,9 +94,10 @@ export function App() {
         </>
       ) : route.kind === 'room' ? (
         <RoomEntryScreen
-          key={route.code} code={route.code} online={online} disabled={disabled} onInspect={inspectRoom}
-          onEnter={(role) => void command({ type: 'room.enter', code: route.code, role })}
-          onTakeover={(seatId) => void command({ type: 'room.takeover', code: route.code, seatId })}
+          key={route.code} code={route.code} online={online} disabled={disabled} commandError={error} onInspect={inspectRoom}
+          onEnter={(role) => command({ type: 'room.enter', code: route.code, role })}
+          onTakeover={(seatId) => command({ type: 'room.takeover', code: route.code, seatId })}
+          onClearError={() => setError(null)}
         />
       ) : (
         <HomeScreen

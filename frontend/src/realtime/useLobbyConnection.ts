@@ -62,8 +62,9 @@ export function useLobbyConnection() {
       if (!session.data) {
         socket.auth = {}
         storeCredential()
-        setRoom(null)
       }
+      // The server sends the current room, including a null room, before confirming a known session.
+      if (!session.data || lastSequence === 0) setRoom(null)
       setStatus('online')
     })
 
@@ -79,13 +80,14 @@ export function useLobbyConnection() {
       if (rooms.success) setPublicRooms(rooms.data)
     })
 
-    socket.on('disconnect', () => {
+    function handleConnectionLoss() {
       lastSequence = 0
-      setRoom(null)
       setPublicRooms(null)
+      if (!socket.active) setRoom(null)
       setStatus(socket.active ? 'reconnecting' : 'disconnected')
-    })
-    socket.on('connect_error', () => setStatus(socket.active ? 'reconnecting' : 'disconnected'))
+    }
+    socket.on('disconnect', handleConnectionLoss)
+    socket.on('connect_error', handleConnectionLoss)
     socket.connect()
 
     return () => {

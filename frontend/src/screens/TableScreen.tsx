@@ -1,7 +1,7 @@
 import type {
   BettingAction, Card, LegalAction, LobbyCommandInput, PlayingTable, RoomSnapshot, SettledTable,
 } from '@cg-poker/shared'
-import type { FormEvent } from 'react'
+import { useRef, type FormEvent } from 'react'
 
 import { BotReplacementControls, BotTakeoverControls } from './BotSeatControls'
 import { LateSeatControls } from './LateSeatControls'
@@ -135,12 +135,15 @@ function HandResult({ table, name }: { table: SettledTable; name: (seatId: numbe
   )
 }
 
-export function TableScreen({ room, disabled, onCommand, onLeave }: {
+export function TableScreen({ room, online, disabled, onCommand, onLeave }: {
   room: Exclude<RoomSnapshot, { stage: 'waiting' }>
+  online: boolean
   disabled: boolean
   onCommand: (command: LobbyCommandInput) => void
   onLeave: () => void
 }) {
+  const turnStatus = useRef<HTMLParagraphElement>(null)
+  const privateHand = useRef<HTMLElement>(null)
   const { table, self, settings } = room
   const turn = room.stage === 'playing' ? room.table.turn : null
   const own = self.role === 'player' ? self : null
@@ -153,6 +156,11 @@ export function TableScreen({ room, disabled, onCommand, onLeave }: {
 
   function act(action: BettingAction) {
     if (!turn || !acting || disabled) return
+    // Sending a command disables the betting controls before the next snapshot arrives.
+    const focused = document.activeElement
+    if (focused && privateHand.current?.contains(focused)) {
+      turnStatus.current?.focus({ preventScroll: !focused.matches(':focus-visible') })
+    }
     onCommand({ type: 'table.act', code: room.code, handId: table.handId, turnId: turn.turnId, action })
   }
 
@@ -183,8 +191,10 @@ export function TableScreen({ room, disabled, onCommand, onLeave }: {
           {room.stage === 'playing' && <strong>Pot · {chips.format(room.table.committedChips)} chips</strong>}
           <span className="muted">{room.spectatorCount} {room.spectatorCount === 1 ? 'spectator' : 'spectators'}{own ? '' : ' · You’re watching'}</span>
         </div>
-        <p role="status">{awaitingTurn ? `Waiting for ${awaitingTurn.displayName} to reconnect`
-          : turn ? (acting ? 'Your turn' : `${name(turn.seatId)} to act`) : 'Hand complete'}</p>
+        {online && (
+          <p ref={turnStatus} role="status" tabIndex={-1}>{awaitingTurn ? `Waiting for ${awaitingTurn.displayName} to reconnect`
+            : turn ? (acting ? 'Your turn' : `${name(turn.seatId)} to act`) : 'Hand complete'}</p>
+        )}
         {table.lastAction && (
           <p className="muted">{table.lastAction.displayName} {actionSummary(table.lastAction)}{table.lastAction.automatic ? ' automatically' : ''}.</p>
         )}
@@ -204,9 +214,9 @@ export function TableScreen({ room, disabled, onCommand, onLeave }: {
         </section>
       )}
       {own?.holeCards && (
-        <section className="panel private-hand" aria-labelledby="private-hand-heading">
+        <section ref={privateHand} className="panel private-hand" aria-labelledby="private-hand-heading">
           <h2 id="private-hand-heading">Your cards</h2>
-          <CardRow cards={own.holeCards} />
+          <CardRow cards={online ? own.holeCards : []} slots={2} />
           {turn && acting && (
             <BettingControls key={`${table.handId}:${turn.turnId}`} legalActions={own.legalActions} disabled={disabled} onAction={act} />
           )}

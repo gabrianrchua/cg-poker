@@ -1,4 +1,4 @@
-import { devices, expect, test as base, type BrowserContext, type BrowserContextOptions, type Page } from '@playwright/test'
+import { devices, expect, test as base, type BrowserContext, type BrowserContextOptions, type Page, type WebSocketRoute } from '@playwright/test'
 
 const test = base.extend<{ openGuest: (options?: BrowserContextOptions) => Promise<Page> }>({
   openGuest: async ({ browser, baseURL, ignoreHTTPSErrors }, use) => {
@@ -64,6 +64,40 @@ async function readyAll(players: readonly Page[]) {
   }))
 }
 
+async function startFlopOnHostTurn(host: Page, player: Page) {
+  const invite = await openRoom(host, 'Sam')
+  await enterFromInvite(player, invite, 'Lee', 'player')
+  const players = [host, player]
+  await readyAll(players)
+  await host.getByRole('button', { name: 'Deal first hand' }).click()
+
+  const button = await actingGuest(players)
+  const bigBlind = button === host ? player : host
+  const check = { name: 'Check', exact: true }
+  await button.getByRole('button', { name: 'Call 5', exact: true }).click()
+  await bigBlind.getByRole('button', check).click()
+  await expect(host.getByRole('heading', { name: 'Hand 1 · Flop' })).toBeVisible()
+  if (bigBlind === player) await player.getByRole('button', check).click()
+  await expect(host.getByText('Your turn', { exact: true })).toBeVisible()
+  return invite
+}
+
+async function interruptConnectionOnDemand(page: Page) {
+  let transport: { client: WebSocketRoute; server: WebSocketRoute } | undefined
+  await page.routeWebSocket((url) => url.pathname === '/socket.io/', (client) => {
+    const server = client.connectToServer()
+    client.onMessage((message) => {
+      server.send(message)
+      if (message === '5') transport = { client, server } // Engine.IO completed the WebSocket upgrade.
+    })
+  })
+  return async () => {
+    await expect.poll(() => transport !== undefined).toBe(true)
+    await page.context().setOffline(true)
+    await Promise.all([transport!.client.close(), transport!.server.close()])
+  }
+}
+
 test('guests can join or watch a public room from the live home list', async ({ openGuest }) => {
   const [host, player, watcher] = await Promise.all([openGuest(), openGuest(), openGuest()] as const)
   await Promise.all([host.goto('/'), player.goto('/'), watcher.goto('/')])
@@ -93,6 +127,177 @@ test('guests can join or watch a public room from the live home list', async ({ 
   await listing(watcher).getByRole('button', { name: 'Watch' }).click()
   await expect(watcher).toHaveURL(invite)
   await expect(watcher.getByText('You’re watching this room.')).toBeVisible()
+})
+
+test('an invite refreshes after another guest joins the last open seat', async ({ openGuest }) => {
+  const [host, first, second] = await Promise.all([openGuest(), openGuest(), openGuest()] as const)
+  const invite = await openRoom(host, 'Sam')
+  for (let count = 2; count <= 7; count++) {
+    await host.getByRole('button', { name: 'Add bot', exact: true }).click()
+    await expect(host.getByRole('heading', { name: `Players ${count}/8` })).toBeVisible()
+  }
+  await Promise.all([first.goto(invite), second.goto(invite)])
+  await Promise.all([continueAs(first, 'Lee'), continueAs(second, 'Alex')])
+  const join = (page: Page) => page.getByRole('button', { name: 'Join as player' })
+  await expect(join(second)).toBeEnabled()
+  await expect(second.getByText('7 of 8 seats filled.')).toBeVisible()
+
+  await join(first).click()
+  await expect(first.getByRole('heading', { name: 'Players 8/8' })).toBeVisible()
+  await expect(join(second)).toBeEnabled()
+  await join(second).click()
+
+  await expect(second.getByRole('alert')).toHaveText('All eight seats are taken or reserved. You can still watch.')
+  await expect(second.getByText('8 of 8 seats filled.')).toBeVisible()
+  await expect(join(second)).toBeDisabled()
+  await second.getByRole('button', { name: 'Watch', exact: true }).click()
+  await expect(second.getByText('You’re watching this room.')).toBeVisible()
+})
+
+test('an invite refreshes after another guest takes the last bot and can be checked again', async ({ openGuest }) => {
+  const [host, first, second] = await Promise.all([openGuest(), openGuest(), openGuest()] as const)
+  const invite = await openRoom(host, 'Sam')
+  const addBot = host.getByRole('button', { name: 'Add bot', exact: true })
+  await addBot.click()
+  await expect(host.getByRole('button', { name: 'Remove Bot 1' })).toBeVisible()
+  await Promise.all([first.goto(invite), second.goto(invite)])
+  await Promise.all([continueAs(first, 'Lee'), continueAs(second, 'Alex')])
+  const takeover = (page: Page) => page.getByRole('button', { name: 'Take over Bot 1' })
+  const checkAgain = second.getByRole('button', { name: 'Check again' })
+  await expect(takeover(second)).toBeEnabled()
+  await expect(checkAgain).toBeEnabled()
+
+  await takeover(first).click()
+  await expect(first.getByRole('heading', { name: 'Waiting room' })).toBeVisible()
+  await expect(takeover(second)).toBeEnabled()
+  await takeover(second).click()
+
+  await expect(second.getByRole('alert')).toHaveText('That bot seat is no longer available.')
+  await expect(takeover(second)).toHaveCount(0)
+  await expect(second.getByRole('button', { name: 'Join as player' })).toBeEnabled()
+  await expect(second.getByRole('button', { name: 'Watch', exact: true })).toBeEnabled()
+
+  await addBot.click()
+  await expect(host.getByRole('heading', { name: 'Players 3/8' })).toBeVisible()
+  await expect(takeover(second)).toHaveCount(0)
+  await checkAgain.click()
+  await expect(takeover(second)).toBeEnabled()
+  await expect(second.getByRole('alert')).toHaveCount(0)
+})
+
+test('the table stays visible during reconnection and restores current play', async ({ openGuest }) => {
+  const [host, player, watcher] = await Promise.all([openGuest(), openGuest(), openGuest()] as const)
+  const interrupt = await interruptConnectionOnDemand(host)
+  const invite = await startFlopOnHostTurn(host, player)
+  const board = host.getByRole('group', { name: 'Community cards' }).getByRole('img')
+  const hand = host.getByRole('region', { name: 'Your cards' }).getByRole('img')
+  const check = host.getByRole('button', { name: 'Check', exact: true })
+  await expect(board).toHaveCount(3)
+  await expect(hand).toHaveCount(2)
+  const communityCards = await board.evaluateAll((cards) => cards.map((card) => card.getAttribute('aria-label')))
+  const privateCards = await hand.evaluateAll((cards) => cards.map((card) => card.getAttribute('aria-label')))
+
+  await interrupt()
+  const reconnecting = host.getByRole('status').filter({ hasText: 'Connection lost. Reconnecting…' })
+  await expect(reconnecting).toBeVisible()
+  await expect(board).toHaveCount(3)
+  expect(await board.evaluateAll((cards) => cards.map((card) => card.getAttribute('aria-label')))).toEqual(communityCards)
+  await expect(hand).toHaveCount(0)
+  await expect(check).toBeDisabled()
+  await expect(host.getByRole('main').locator('button:enabled')).toHaveCount(0)
+  await expect(player.getByText('Waiting for Sam to reconnect')).toBeVisible()
+
+  await watcher.goto(invite)
+  await continueAs(watcher, 'Alex')
+  await watcher.getByRole('button', { name: 'Watch', exact: true }).click()
+  await expect(player.getByText('1 spectator', { exact: true })).toBeVisible()
+  await expect(host.getByText('0 spectators', { exact: true })).toBeVisible()
+
+  await host.context().setOffline(false)
+  await expect(reconnecting).toHaveCount(0)
+  await expect(host.getByText('1 spectator', { exact: true })).toBeVisible()
+  await expect(check).toBeEnabled()
+  await expect(hand).toHaveCount(2)
+  expect(await hand.evaluateAll((cards) => cards.map((card) => card.getAttribute('aria-label')))).toEqual(privateCards)
+  await check.click()
+  await expect(player.getByText('Your turn', { exact: true })).toBeVisible()
+  await expect(host.getByText('Sam checked.')).toBeVisible()
+})
+
+test('a rejected reconnect credential clears the old table and private cards', async ({ openGuest }) => {
+  const [host, player] = await Promise.all([openGuest(), openGuest()] as const)
+  const interrupt = await interruptConnectionOnDemand(host)
+  await startFlopOnHostTurn(host, player)
+  const hand = host.getByRole('region', { name: 'Your cards' })
+  await expect(hand.getByRole('img')).toHaveCount(2)
+  await interrupt()
+  await expect(host.getByText('Connection lost. Reconnecting…')).toBeVisible()
+
+  // Present an unrecognized credential to get the same session response as an expired seat.
+  await host.route((url) => url.pathname === '/socket.io/' && url.searchParams.get('transport') === 'polling', async (route) => {
+    const payload = route.request().postData()
+    if (payload?.startsWith('40{"reconnectCredential":')) {
+      await route.continue({ postData: `40${JSON.stringify({ reconnectCredential: 'A'.repeat(43) })}` })
+    } else {
+      await route.continue()
+    }
+  })
+  await host.context().setOffline(false)
+  await expect(host.getByLabel('Display name')).toBeEnabled()
+  await expect(host.getByRole('heading', { name: 'Poker table' })).toHaveCount(0)
+  await expect(hand).toHaveCount(0)
+})
+
+test('taking control in another tab clears the old private view', async ({ openGuest }) => {
+  const [host, player] = await Promise.all([openGuest(), openGuest()] as const)
+  const invite = await startFlopOnHostTurn(host, player)
+  const privateHand = (page: Page) => page.getByRole('region', { name: 'Your cards' })
+  await expect(privateHand(host).getByRole('img')).toHaveCount(2)
+
+  const nextTab = await host.context().newPage()
+  await nextTab.goto(invite)
+  await expect(nextTab.getByRole('button', { name: 'Check', exact: true })).toBeEnabled()
+  await expect(privateHand(nextTab).getByRole('img')).toHaveCount(2)
+  await expect(host.getByText('This tab was disconnected. Reload to reconnect.')).toBeVisible()
+  await expect(host.getByRole('heading', { name: 'Poker table' })).toHaveCount(0)
+  await expect(privateHand(host)).toHaveCount(0)
+})
+
+test('keyboard focus returns to the turn status across two betting turns', async ({ openGuest }) => {
+  const [host, player] = await Promise.all([openGuest(), openGuest()] as const)
+  await startFlopOnHostTurn(host, player)
+  await host.reload()
+
+  const turnStatus = host.getByRole('region', { name: /^Hand 1 · /u }).getByRole('status')
+  const fold = host.getByRole('button', { name: 'Fold', exact: true })
+  const check = host.getByRole('button', { name: 'Check', exact: true })
+  await expect(turnStatus).toHaveText('Your turn')
+  await host.keyboard.press('Tab')
+  await expect(fold).toBeFocused()
+  await host.keyboard.press('Tab')
+  await expect(check).toBeFocused()
+  await host.keyboard.press('Enter')
+  await expect(turnStatus).toHaveText('Lee to act')
+  await expect(turnStatus).toBeFocused()
+  await expect(turnStatus).toHaveCSS('outline-style', 'solid')
+  await expect(check).toHaveCount(0)
+
+  await player.getByRole('button', { name: 'Check', exact: true }).click()
+  await expect(turnStatus).toHaveText('Your turn')
+  await expect(turnStatus).toBeFocused()
+  await expect(fold).toBeEnabled()
+  await host.keyboard.press('Tab')
+  await expect(fold).toBeFocused()
+  await host.keyboard.press('Tab')
+  await expect(check).toBeFocused()
+  await host.keyboard.press('Tab')
+  await expect(host.getByRole('button', { name: /^All in ·/u })).toBeFocused()
+  await host.keyboard.press('Tab')
+  await expect(host.getByLabel('Bet to')).toBeFocused()
+  await host.keyboard.press('Enter')
+  await expect(host.getByText('Sam bet 10.', { exact: true })).toBeVisible()
+  await expect(turnStatus).toHaveText('Lee to act')
+  await expect(turnStatus).toBeFocused()
 })
 
 test('a host can fill a seat with a bot and play a hand while a guest watches', async ({ openGuest }) => {

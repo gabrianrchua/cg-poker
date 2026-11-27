@@ -1,6 +1,6 @@
 import type { BettingAction, Card, LegalAction } from '@cg-poker/shared'
 
-import { compareHandRanks, rankBestHand } from '../game-engine/index.js'
+import { compareHandRanks, createDeck, rankBestHand } from '../game-engine/index.js'
 
 interface BotDecision {
   readonly holeCards: readonly [Card, Card]
@@ -12,7 +12,9 @@ interface BotDecision {
   readonly bigBlind: number
 }
 
-type Strength = 'weak' | 'draw' | 'playable' | 'strong' | 'premium'
+type Strength = 'weak' | 'draw' | 'playable' | 'strong' | 'premium' | 'plays-board'
+
+const standardDeck = createDeck()
 
 export function chooseBotAction(decision: BotDecision): BettingAction {
   const { holeCards, board, legalActions, stack, committedThisStreet, pot, bigBlind } = decision
@@ -29,6 +31,7 @@ export function chooseBotAction(decision: BotDecision): BettingAction {
     }
   }
   if (call) {
+    if (strength === 'plays-board' && isUnbeatableBoard(board, holeCards)) return { kind: 'call' }
     const price = call.chips / (pot + call.chips)
     if (strength === 'premium'
       || (strength === 'strong' && (price <= 1 / 3 || call.chips <= 2 * bigBlind))
@@ -43,6 +46,22 @@ export function chooseBotAction(decision: BotDecision): BettingAction {
     return { kind: 'check' }
   }
   return { kind: 'fold' }
+}
+
+function isUnbeatableBoard(board: readonly Card[], holeCards: readonly [Card, Card]): boolean {
+  const boardRank = rankBestHand(board)
+  if (boardRank.category === 'straight-flush' && boardRank.tiebreakers[0] === 14) return true
+
+  // The board and the bot's own cards are the only cards it can rule out.
+  const knownCards = [...board, ...holeCards]
+  const unseen = standardDeck.filter((card) => !knownCards.some(({ rank, suit }) => card.rank === rank && card.suit === suit))
+  for (const [index, first] of unseen.entries()) {
+    for (let next = index + 1; next < unseen.length; next++) {
+      const opponentRank = rankBestHand([...board, first, unseen[next]!])
+      if (compareHandRanks(opponentRank, boardRank) > 0) return false
+    }
+  }
+  return true
 }
 
 function startingHand([first, second]: readonly [Card, Card]): Strength {
@@ -64,7 +83,7 @@ function madeHand(holeCards: readonly [Card, Card], board: readonly Card[]): Str
 
   if (board.length === 5) {
     const publicRank = rankBestHand(board)
-    if (compareHandRanks(rank, publicRank) === 0) return 'weak'
+    if (compareHandRanks(rank, publicRank) === 0) return 'plays-board'
     // A stronger kicker on a made board can justify a call but rarely a raise.
     if (rank.category === publicRank.category && rank.category !== 'high-card'
       && rank.category !== 'flush' && rank.category !== 'straight'
