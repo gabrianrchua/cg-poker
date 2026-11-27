@@ -17,6 +17,7 @@ const test = base.extend<{ openGuest: (options?: BrowserContextOptions) => Promi
 
 const ready = 'Confirm settings and ready up'
 const cardName = /^(?:[2-9]|Ten|Jack|Queen|King|Ace) of (?:clubs|diamonds|hearts|spades)$/u
+const roomUrl = /\/room\/[23456789ABCDEFGHJKLMNPQRSTUVWXYZ]{6}$/u
 
 async function continueAs(page: Page, displayName: string) {
   await page.getByLabel('Display name').fill(displayName)
@@ -27,7 +28,7 @@ async function openRoom(host: Page, name: string) {
   await host.goto('/')
   await continueAs(host, name)
   await host.getByRole('button', { name: 'Create room' }).click()
-  await expect(host).toHaveURL(/\/room\/[A-Z2-9]{8}$/u)
+  await expect(host).toHaveURL(roomUrl)
   return host.url()
 }
 
@@ -70,7 +71,7 @@ test('guests can join or watch a public room from the live home list', async ({ 
   await expect(host.getByLabel('Room visibility')).toHaveValue('private')
   await host.getByLabel('Room visibility').selectOption('public')
   await host.getByRole('button', { name: 'Create room' }).click()
-  await expect(host).toHaveURL(/\/room\/[A-Z2-9]{8}$/u)
+  await expect(host).toHaveURL(roomUrl)
   const invite = host.url()
   const code = new URL(invite).pathname.split('/').at(-1)!
   const listing = (page: Page) => page.getByRole('region', { name: 'Public rooms' }).getByRole('listitem').filter({ hasText: code })
@@ -211,7 +212,7 @@ test('two players deal again and finish the match while a third browser watches'
   await expect(continueButton).toHaveCSS('outline-style', 'solid')
   await host.keyboard.press('Enter')
   await host.getByRole('button', { name: 'Create room' }).click()
-  await expect(host).toHaveURL(/\/room\/[A-Z2-9]{8}$/u)
+  await expect(host).toHaveURL(roomUrl)
   const invite = host.url()
   const code = new URL(invite).pathname.slice('/room/'.length)
   const deal = host.getByRole('button', { name: 'Deal first hand' })

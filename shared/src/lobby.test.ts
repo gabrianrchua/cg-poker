@@ -14,10 +14,13 @@ test('match settings require ordered integer blinds funded by the starting stack
   }
 })
 
-test('the server command schema normalizes invite codes and rejects unknown fields', () => {
+test('the server command schema accepts six-character invite codes and normalizes case and surrounding spaces', () => {
   const command = {
-    commandId: '527d467c-8e31-45cb-b37d-1552e94235a5', type: 'room.enter', code: ' ab23cd45 ', role: 'spectator',
+    commandId: '527d467c-8e31-45cb-b37d-1552e94235a5', type: 'room.enter', code: ' ab23cd ', role: 'spectator',
   }
-  expect(LobbyCommandSchema.parse(command)).toMatchObject({ code: 'AB23CD45' })
+  expect(LobbyCommandSchema.parse(command)).toMatchObject({ code: 'AB23CD' })
+  for (const code of ['AB23C', 'AB23CD4', 'AB23CD45', 'AB23CI', 'AB23CO', 'AB23C0', 'AB23C1']) {
+    expect(LobbyCommandSchema.safeParse({ ...command, code }).success).toBe(false)
+  }
   expect(LobbyCommandSchema.safeParse({ ...command, host: true }).success).toBe(false)
 })

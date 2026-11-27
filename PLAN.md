@@ -63,7 +63,7 @@ All eight Playwright tests passed across dev and production, and all four passed
 ## After the MVP
 
 - [x] **Public room discovery.** Default to private rooms, with host controls to list or unlist a room. Show live seat availability on the home screen and let guests join or watch directly. Private rooms remain accessible by link or code.
-- **Shorter room codes.** Target six-character codes for easier manual entry. Keep the alphabet easy to read and continue checking that new codes are unique among active rooms.
+- [x] **Shorter room codes.** Use six-character codes for easier manual entry. Keep the readable alphabet and check that new codes are unique among active rooms.
 - **Theming.** Use a more neutral background and panel colors with green accents. Check card, text, and button contrast on phones and desktops.
 - [x] **Basic bots.** Hosts can fill open seats with bots before the first deal. Bots use their own hole cards, public betting information, and legal actions, then submit through the same action path as humans. The current hand settles before the session ends if only bots remain.
 - [x] **Bot takeover and replacement.** Guests can take over a bot between hands or reserve one during play. A surviving seat keeps its stack and position, and the new player gets private cards from the next deal. During the reconnect window, connected seated humans can unanimously replace a disconnected player with a bot that continues from the seat’s current hand state. Roster changes clear the vote. The room settles the current hand and ends if no humans remain in the match.

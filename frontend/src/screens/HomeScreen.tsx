@@ -47,7 +47,7 @@ export function HomeScreen({ displayName, disabled, onCreate, onOpenRoom }: {
     const field = event.currentTarget.elements.namedItem('roomCode') as HTMLInputElement
     const code = RoomCodeSchema.safeParse(field.value)
     if (!code.success) {
-      field.setCustomValidity('Enter the eight-character room code from your invite.')
+      field.setCustomValidity(code.error.issues[0]?.message ?? 'Enter the room code from your invite.')
       field.reportValidity()
       return
     }

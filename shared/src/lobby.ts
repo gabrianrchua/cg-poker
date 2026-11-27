@@ -7,12 +7,12 @@ import {
 
 export const MIN_PLAYERS = 2
 export const MAX_DISPLAY_NAME_LENGTH = 24
-export const ROOM_CODE_LENGTH = 8
+export const ROOM_CODE_LENGTH = 6
 export const ROOM_CODE_ALPHABET = '23456789ABCDEFGHJKLMNPQRSTUVWXYZ'
 
 export const RoomCodeSchema = z.string().trim().toUpperCase().regex(
   new RegExp(`^[${ROOM_CODE_ALPHABET}]{${ROOM_CODE_LENGTH}}$`, 'u'),
-  'Enter the eight-character room code from your invite.',
+  `Enter the ${ROOM_CODE_LENGTH}-character room code from your invite.`,
 )
 
 export const DisplayNameSchema = z.string().trim()
