@@ -2,7 +2,7 @@ import { z } from 'zod'
 
 import {
   BettingActionSchema, HandSequenceSchema, MatchOutcomeSchema, MatchProgressSchema, MAX_PLAYERS, MAX_STARTING_STACK,
-  PlayingTableSchema, SeatIdSchema, SettledTableSchema, TablePlayerSelfSchema,
+  PlayingTableSchema, SeatIdSchema, SettledTablePlayerSelfSchema, SettledTableSchema, TableChipCountSchema, TablePlayerSelfSchema,
 } from './table.js'
 
 export const MIN_PLAYERS = 2
@@ -56,11 +56,16 @@ export const LobbyCommandSchema = z.discriminatedUnion('type', [
   z.strictObject({ commandId, type: z.literal('room.create') }),
   z.strictObject({ commandId, type: z.literal('room.inspect'), ...roomTarget }),
   z.strictObject({ commandId, type: z.literal('room.enter'), ...roomTarget, role: z.enum(['player', 'spectator']) }),
-  z.strictObject({ commandId, type: z.literal('room.leave'), ...roomTarget }),
+  z.strictObject({ commandId, type: z.literal('room.leave'), ...roomTarget, expectedRole: z.enum(['player', 'spectator']).optional() }),
   z.strictObject({ commandId, type: z.literal('room.settings'), ...lobbyTarget, settings: MatchSettingsSchema }),
   z.strictObject({ commandId, type: z.literal('room.ready'), ...lobbyTarget, ready: z.boolean() }),
   z.strictObject({ commandId, type: z.literal('room.add-bot'), ...lobbyTarget }),
   z.strictObject({ commandId, type: z.literal('room.remove-bot'), ...lobbyTarget, seatId: SeatIdSchema }),
+  z.strictObject({ commandId, type: z.literal('room.takeover'), ...roomTarget, seatId: SeatIdSchema }),
+  z.strictObject({ commandId, type: z.literal('room.cancel-takeover'), ...roomTarget }),
+  z.strictObject({ commandId, type: z.literal('room.cancel-late-seat'), ...roomTarget }),
+  z.strictObject({ commandId, type: z.literal('room.propose-replacement'), ...roomTarget, seatId: SeatIdSchema, reconnectUntil: HandSequenceSchema }),
+  z.strictObject({ commandId, type: z.literal('room.vote-replacement'), ...roomTarget, proposalId: z.uuid(), vote: z.enum(['approve', 'reject']) }),
   z.strictObject({ commandId, type: z.literal('room.start'), ...lobbyTarget }),
   z.strictObject({
     commandId, type: z.literal('table.act'), ...roomTarget,
@@ -74,11 +79,18 @@ type WithoutCommandId<T> = T extends LobbyCommand ? Omit<T, 'commandId'> : never
 export type LobbyCommandInput = WithoutCommandId<LobbyCommand>
 
 const stage = z.enum(['waiting', 'playing', 'between-hands', 'finished'])
+const namedSeat = z.strictObject({ seatId: SeatIdSchema, displayName: DisplayNameSchema })
+const lateSeating = z.strictObject({
+  status: z.enum(['open', 'full', 'closed', 'ineligible', 'reserved']),
+  startingStack: chipCount.min(2),
+}).nullable()
 
 export const RoomEntrySchema = z.strictObject({
   code: RoomCodeSchema,
   stage,
   playerCount: z.number().int().min(0).max(MAX_PLAYERS),
+  takeoverSeats: z.array(namedSeat).max(MAX_PLAYERS),
+  lateSeating,
 })
 
 const snapshotFields = {
@@ -93,12 +105,26 @@ const snapshotFields = {
     host: z.boolean(),
     connected: z.boolean(),
     ready: z.boolean(),
+    reconnectUntil: HandSequenceSchema.nullable(),
+    nextHandStack: TableChipCountSchema.nullable(),
   })).max(MAX_PLAYERS),
   spectatorCount: z.number().int().nonnegative(),
+  canTakeOver: z.boolean(),
+  takeovers: z.array(z.strictObject({ seatId: SeatIdSchema, isMine: z.boolean() })).max(MAX_PLAYERS),
+  lateSeating,
+  replacement: z.strictObject({
+    proposalId: z.uuid(),
+    targetSeatId: SeatIdSchema,
+    proposerSeatId: SeatIdSchema,
+    approvalCount: z.number().int().min(1).max(MAX_PLAYERS),
+    requiredApprovals: z.number().int().min(1).max(MAX_PLAYERS),
+    voter: z.enum(['eligible', 'approved', 'ineligible']),
+  }).nullable(),
 }
 
 const spectatorSelf = z.strictObject({ role: z.literal('spectator') })
 const tableSelf = z.discriminatedUnion('role', [spectatorSelf, TablePlayerSelfSchema])
+const settledSelf = z.discriminatedUnion('role', [spectatorSelf, SettledTablePlayerSelfSchema])
 
 const waitingRoom = z.strictObject({
   ...snapshotFields,
@@ -114,11 +140,11 @@ export const RoomSnapshotSchema = z.discriminatedUnion('stage', [
   z.strictObject({ ...snapshotFields, stage: z.literal('playing'), match: MatchProgressSchema, table: PlayingTableSchema, self: tableSelf }),
   z.strictObject({
     ...snapshotFields, stage: z.literal('between-hands'), match: MatchProgressSchema,
-    table: SettledTableSchema, self: tableSelf, canDealNext: z.boolean(),
+    table: SettledTableSchema, self: settledSelf, canDealNext: z.boolean(),
   }),
   z.strictObject({
     ...snapshotFields, stage: z.literal('finished'), match: MatchProgressSchema,
-    table: SettledTableSchema, self: tableSelf, outcome: MatchOutcomeSchema,
+    table: SettledTableSchema, self: settledSelf, outcome: MatchOutcomeSchema,
   }),
 ])
 
@@ -137,6 +163,8 @@ export const CommandErrorCodeSchema = z.enum([
   'invalid-command', 'guest-required', 'not-found', 'already-in-room', 'not-in-room',
   'room-full', 'seating-closed', 'player-required', 'host-required', 'stale-lobby', 'not-ready',
   'bot-not-found',
+  'late-seat-ineligible', 'seat-reserved',
+  'takeover-unavailable', 'takeover-pending', 'replacement-unavailable', 'replacement-active', 'replacement-stale', 'seat-changed',
   'stale-turn', 'illegal-action', 'hand-in-progress', 'stale-hand', 'match-finished', 'reconnect-pending',
 ])
 

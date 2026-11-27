@@ -1,8 +1,7 @@
-import { randomBytes, randomInt } from 'node:crypto'
+import { randomBytes, randomInt, randomUUID } from 'node:crypto'
 
 import {
   DEFAULT_MATCH_SETTINGS,
-  MAX_PLAYERS,
   MIN_PLAYERS,
   ROOM_CODE_ALPHABET,
   ROOM_CODE_LENGTH,
@@ -21,8 +20,9 @@ import {
   type Card, type HandState, type StartHandInput,
 } from '../game-engine/index.js'
 import {
-  canDealNext, canStart, findHost, findSeat, retiredChips, seatDisplayName,
-  type Guest, type HumanSeat, type Room, type RoomHand, type RoomMatch, type Seat,
+  canDealNext, canStart, findHost, findReservation, findSeat, freeSeatId, lateSeatingOpen, newHumanSeat,
+  retiredChips, seatDisplayName, totalChips,
+  type BotSeat, type Guest, type HumanSeat, type ReplacementProposal, type Room, type RoomHand, type RoomMatch, type Seat,
 } from './model.js'
 import { projectRoom, projectRoomEntry } from './views.js'
 
@@ -76,7 +76,10 @@ export class LobbyService {
     if (previousConnectionId) this.#connections.delete(previousConnectionId)
     clearTimeout(guest.expiry)
     guest.expiry = undefined
-    if (seat) seat.reconnectUntil = null
+    if (guest.room && seat?.reconnectUntil != null) {
+      seat.reconnectUntil = null
+      guest.room.replacement = null
+    }
     guest.connectionId = connectionId
     this.#connections.set(connectionId, guest)
 
@@ -94,7 +97,12 @@ export class LobbyService {
     guest.connectionId = undefined
     const room = guest.room
     const seat = room && findSeat(room, guest)
-    if (seat) seat.reconnectUntil = Date.now() + SEAT_RECONNECT_MS
+    if (room && seat) {
+      seat.reconnectUntil = Date.now() + SEAT_RECONNECT_MS
+      room.replacement = null
+    } else if (room) {
+      this.#cancelReservation(room, guest)
+    }
     this.#scheduleGuestExpiry(guest, seat ? SEAT_RECONNECT_MS : IDLE_ROOM_MS)
 
     if (room) this.#publish(room)
@@ -153,11 +161,13 @@ export class LobbyService {
       case 'room.inspect': {
         const room = this.#rooms.get(command.code)
         return room
-          ? { ok: true, result: { kind: 'room-entry', entry: projectRoomEntry(room) } }
+          ? { ok: true, result: { kind: 'room-entry', entry: projectRoomEntry(room, guest) } }
           : rejected('not-found', 'This room is unavailable. Check the invite or ask the host for a new one.')
       }
       case 'room.enter':
         return this.#enterRoom(guest, command.code, command.role)
+      case 'room.takeover':
+        return this.#requestTakeover(guest, command.code, command.seatId)
     }
 
     const room = guest.room
@@ -166,8 +176,25 @@ export class LobbyService {
 
     const seat = findSeat(room, guest)
     if (command.type === 'room.leave') {
+      if (command.expectedRole === 'spectator' && seat) {
+        return rejected('seat-changed', 'You now have a seat. Confirm leaving as a player to give it up.')
+      }
       this.#leaveRoom(guest, 'left')
       return updated
+    }
+
+    if (command.type === 'room.cancel-takeover' || command.type === 'room.cancel-late-seat') {
+      const kind = command.type === 'room.cancel-takeover' ? 'takeover' : 'late-seat'
+      if (this.#cancelReservation(room, guest, kind)) this.#publish(room)
+      return updated
+    }
+
+    if (command.type === 'room.propose-replacement' || command.type === 'room.vote-replacement') {
+      if (!seat) return rejected('player-required', 'Only seated players can propose or vote on a replacement.')
+      if (room.match?.outcome) return rejected('match-finished', 'This match has ended.')
+      return command.type === 'room.propose-replacement'
+        ? this.#proposeReplacement(room, seat, command.seatId, command.reconnectUntil)
+        : this.#voteReplacement(room, seat, command.proposalId, command.vote)
     }
 
     if (command.type === 'table.act') {
@@ -207,10 +234,9 @@ export class LobbyService {
 
     if (command.type === 'room.add-bot' || command.type === 'room.remove-bot') {
       if (command.type === 'room.add-bot') {
-        if (room.seats.length >= MAX_PLAYERS) return rejected('room-full', 'All eight seats are taken.')
-        let number = 1
-        while (room.seats.some((seat) => seat.kind === 'bot' && seat.displayName === `Bot ${number}`)) number++
-        room.seats.push({ kind: 'bot', seatId: freeSeatId(room), displayName: `Bot ${number}` })
+        const seatId = freeSeatId(room)
+        if (seatId === undefined) return rejected('room-full', 'All eight seats are taken.')
+        room.seats.push(newBotSeat(room, seatId))
       } else {
         const bot = room.seats.find((seat) => seat.kind === 'bot' && seat.seatId === command.seatId)
         if (!bot) return rejected('bot-not-found', 'There is no bot in that seat.')
@@ -223,8 +249,12 @@ export class LobbyService {
 
     if (!canStart(room, guest)) return rejected('not-ready', 'Fill at least two seats and make sure every human player is connected and ready.')
     room.match = {
-      totalChips: room.seats.length * room.settings.startingStack,
+      initialChips: room.seats.length * room.settings.startingStack,
       exits: [],
+      lateEntries: [],
+      nextStacks: new Map(),
+      seatedGuests: new Set(room.seats.flatMap((seat) => seat.kind === 'human' ? [seat.guest] : [])),
+      eliminatedGuests: new Set(),
       hand: this.#deal(
         room,
         room.seats.map(({ seatId }) => ({ seatId, stack: room.settings.startingStack })),
@@ -246,8 +276,9 @@ export class LobbyService {
     if (!settlement) return rejected('hand-in-progress', 'Finish the current hand before dealing again.')
     if (!canDealNext(room)) return rejected('reconnect-pending', 'Wait for disconnected players to reconnect or for their seats to expire.')
 
-    const stacks = settlement.stacks.filter(({ seatId }) => room.seats.some((seat) => seat.seatId === seatId))
+    const stacks = Array.from(match.nextStacks, ([seatId, stack]) => ({ seatId, stack }))
     match.hand = this.#deal(room, stacks, { kind: 'next-hand', previous: state.positions }, handId + 1)
+    match.nextStacks.clear()
     this.#finishHand(room, match)
     this.#publish(room)
     return updated
@@ -265,6 +296,7 @@ export class LobbyService {
       turnId: 1,
       state,
       participants: new Map(room.seats.map((seat) => [seat.seatId, { displayName: seatDisplayName(seat), kind: seat.kind }])),
+      departures: new Map(),
       lastAction: null,
       settlement: state.phase.kind === 'betting' ? null : settleHand(state),
     }
@@ -296,7 +328,10 @@ export class LobbyService {
       ...hand,
       state,
       turnId: hand.turnId + 1,
-      lastAction: { seatId, action, chipsPaid: before.stack - after.stack, street: hand.state.street, automatic },
+      lastAction: {
+        seatId, displayName: hand.participants.get(seatId)!.displayName, action,
+        chipsPaid: before.stack - after.stack, street: hand.state.street, automatic,
+      },
       settlement: state.phase.kind === 'betting' ? null : settleHand(state),
     }
   }
@@ -320,32 +355,51 @@ export class LobbyService {
   #finishHand(room: Room, match: RoomMatch): void {
     const { settlement } = match.hand
     if (!settlement) return
+    for (const { seatId, stack } of settlement.stacks) match.nextStacks.set(seatId, stack)
     for (const seat of [...room.seats]) {
-      const stack = settlement.stacks.find(({ seatId }) => seatId === seat.seatId)!.stack
       if (seat.kind === 'human' && seat.withdrawal) {
-        this.#recordExit(room, match, seat, seat.withdrawal, stack)
-      } else if (stack === 0) {
-        this.#recordExit(room, match, seat, 'busted', 0)
+        this.#recordExit(room, match, seat, seat.withdrawal)
+      } else if (match.nextStacks.get(seat.seatId) === 0) {
+        this.#recordExit(room, match, seat, 'busted')
         if (seat.kind === 'human') {
+          match.eliminatedGuests.add(seat.guest)
           room.spectators.add(seat.guest)
           if (!seat.guest.connectionId) this.#scheduleGuestExpiry(seat.guest, IDLE_ROOM_MS)
         }
       }
     }
     this.#finishMatch(room, match)
+    for (const [seatId, { guest, kind }] of room.reservations) {
+      if (!guest.connectionId || !room.spectators.has(guest)) continue
+      if (kind === 'late-seat') {
+        if (lateSeatingOpen(match)) this.#admitLateSeat(room, match, seatId, guest)
+        continue
+      }
+      const bot = room.seats.find((seat): seat is BotSeat => seat.kind === 'bot' && seat.seatId === seatId)
+      if (bot) this.#claimBot(room, bot, guest)
+    }
+    room.reservations.clear()
   }
 
   #finishMatch(room: Room, match: RoomMatch): void {
     if (match.outcome) return
     const [lastSeat] = room.seats
     if (!lastSeat) match.outcome = { kind: 'closed' }
-    else if (room.seats.length === 1) match.outcome = { kind: 'winner', seatId: lastSeat.seatId }
+    else if (room.seats.length === 1) match.outcome = { kind: 'winner', seatId: lastSeat.seatId, displayName: seatDisplayName(lastSeat) }
     else if (!findHost(room)) match.outcome = { kind: 'bots-remaining' }
+    if (match.outcome) {
+      room.replacement = null
+      room.reservations.clear()
+    }
   }
 
-  #recordExit(room: Room, match: RoomMatch, seat: Seat, reason: WithdrawalReason | 'busted', chips: number): void {
+  #recordExit(room: Room, match: RoomMatch, seat: Seat, reason: WithdrawalReason | 'busted'): void {
+    const { seatId } = seat
+    const chips = match.nextStacks.get(seatId)!
+    match.nextStacks.delete(seatId)
+    if (match.hand.participants.has(seatId) && !match.hand.departures.has(seatId)) match.hand.departures.set(seatId, reason)
     this.#removeSeat(room, seat)
-    match.exits.push({ seatId: seat.seatId, displayName: seatDisplayName(seat), reason, retiredChips: chips })
+    match.exits.push({ seatId, displayName: seatDisplayName(seat), reason, retiredChips: chips })
   }
 
   #createRoom(guest: Guest): LobbyAcknowledgement {
@@ -358,8 +412,10 @@ export class LobbyService {
 
     const room: Room = {
       code,
-      seats: [{ kind: 'human', seatId: 0, guest, ready: false, reconnectUntil: null, withdrawal: null }],
+      seats: [newHumanSeat(0, guest)],
       spectators: new Set(),
+      reservations: new Map(),
+      replacement: null,
       match: undefined,
       settings: { ...DEFAULT_MATCH_SETTINGS },
       revision: 0,
@@ -377,21 +433,143 @@ export class LobbyService {
     const room = this.#rooms.get(code)
     if (!room) return rejected('not-found', 'This room is unavailable. Check the invite or ask the host for a new one.')
     if (guest.room && guest.room !== room) return rejected('already-in-room', 'Leave your current room first.')
+    this.#expireDueSeats(room)
 
     if (findSeat(room, guest) || (role === 'spectator' && room.spectators.has(guest))) return updated
 
     if (role === 'player') {
-      if (room.match) return rejected('seating-closed', 'Seating is closed. You can still watch.')
-      if (room.seats.length >= MAX_PLAYERS) return rejected('room-full', 'All eight seats are taken. You can still watch.')
+      const { match } = room
+      if (match && !lateSeatingOpen(match)) return rejected('seating-closed', 'The window for fresh seats has closed. You can still watch.')
+      if (match?.seatedGuests.has(guest)) return rejected('late-seat-ineligible', 'Fresh seats are for guests who haven’t held a seat in this match.')
+      const reservation = findReservation(room, guest)
+      if (reservation?.[1].kind === 'late-seat') return updated
+      if (reservation) return rejected('seat-reserved', 'Cancel your existing reservation before requesting another seat.')
+      const seatId = freeSeatId(room)
+      if (seatId === undefined) return rejected('room-full', 'All eight seats are taken or reserved. You can still watch.')
 
-      room.spectators.delete(guest)
-      room.seats.push({ kind: 'human', seatId: freeSeatId(room), guest, ready: false, reconnectUntil: null, withdrawal: null })
-      this.#resetReady(room)
+      if (!match) this.#seatGuest(room, seatId, guest)
+      else if (match.hand.settlement) this.#admitLateSeat(room, match, seatId, guest)
+      else {
+        room.reservations.set(seatId, { kind: 'late-seat', guest })
+        room.spectators.add(guest)
+      }
     } else {
       room.spectators.add(guest)
     }
 
     guest.room = room
+    this.#publish(room)
+    return updated
+  }
+
+  #admitLateSeat(room: Room, match: RoomMatch, seatId: number, guest: Guest): void {
+    const chips = room.settings.startingStack
+    match.nextStacks.set(seatId, chips)
+    match.lateEntries.push({ seatId, displayName: guest.displayName, chips, afterHandId: match.hand.handId })
+    this.#seatGuest(room, seatId, guest)
+  }
+
+  #seatGuest(room: Room, seatId: number, guest: Guest): void {
+    room.seats.push(newHumanSeat(seatId, guest, room.match?.hand.handId))
+    room.spectators.delete(guest)
+    room.reservations.delete(seatId)
+    guest.room = room
+    room.replacement = null
+    if (room.match) room.match.seatedGuests.add(guest)
+    else this.#resetReady(room)
+  }
+
+  #requestTakeover(guest: Guest, code: string, seatId: number): LobbyAcknowledgement {
+    const room = this.#rooms.get(code)
+    if (!room) return rejected('not-found', 'This room is unavailable. Check the invite or ask the host for a new one.')
+    this.#expireDueSeats(room)
+    if (guest.room && (guest.room !== room || !room.spectators.has(guest))) {
+      return rejected('already-in-room', 'Only guests who are out of the room or spectating can take over a bot.')
+    }
+    if (room.match?.outcome) return rejected('match-finished', 'This match has ended.')
+    if (room.match?.eliminatedGuests.has(guest)) {
+      return rejected('takeover-unavailable', 'You are out of chips for this match. You can still watch.')
+    }
+    if (room.reservations.has(seatId) || findReservation(room, guest)) {
+      return rejected('takeover-pending', 'There is already a takeover reserved for this seat or guest.')
+    }
+    const bot = room.seats.find((seat): seat is BotSeat => seat.kind === 'bot' && seat.seatId === seatId)
+    if (!bot) return rejected('takeover-unavailable', 'That bot seat is no longer available.')
+
+    guest.room = room
+    if (room.match && !room.match.hand.settlement) {
+      room.spectators.add(guest)
+      room.reservations.set(seatId, { kind: 'takeover', guest })
+    } else {
+      this.#claimBot(room, bot, guest)
+    }
+    this.#publish(room)
+    return updated
+  }
+
+  #claimBot(room: Room, bot: BotSeat, guest: Guest): void {
+    this.#removeSeat(room, bot)
+    this.#seatGuest(room, bot.seatId, guest)
+  }
+
+  #cancelReservation(room: Room, guest: Guest, kind?: 'takeover' | 'late-seat'): boolean {
+    const reservation = findReservation(room, guest)
+    return reservation !== undefined && (kind === undefined || reservation[1].kind === kind) && room.reservations.delete(reservation[0])
+  }
+
+  #proposeReplacement(room: Room, proposer: HumanSeat, seatId: number, reconnectUntil: number): LobbyAcknowledgement {
+    if (room.replacement) return rejected('replacement-active', 'There is already a replacement vote in progress.')
+    const target = room.seats.find((seat): seat is HumanSeat => seat.kind === 'human' && seat.seatId === seatId)
+    if (!target || target.guest.connectionId || target.reconnectUntil !== reconnectUntil || target.withdrawal) {
+      return rejected('replacement-unavailable', 'That player no longer has a disconnected seat to replace.')
+    }
+    const eligible = new Set(room.seats.filter((seat) => seat.kind === 'human'
+      && seat.guest.connectionId !== undefined && !seat.withdrawal).map(({ seatId }) => seatId))
+    const proposal: ReplacementProposal = {
+      proposalId: randomUUID(), target, proposerSeatId: proposer.seatId, eligible, approvals: new Set([proposer.seatId]),
+    }
+    if (eligible.size === 1) return this.#replaceHuman(room, target)
+    room.replacement = proposal
+    this.#publish(room)
+    return updated
+  }
+
+  #voteReplacement(room: Room, voter: HumanSeat, proposalId: string, vote: 'approve' | 'reject'): LobbyAcknowledgement {
+    const proposal = room.replacement
+    if (!proposal || proposal.proposalId !== proposalId || !proposal.eligible.has(voter.seatId)) {
+      return rejected('replacement-stale', 'This replacement vote has ended. Check the current table.')
+    }
+    if (vote === 'reject') {
+      room.replacement = null
+    } else {
+      if (proposal.approvals.has(voter.seatId)) return updated
+      proposal.approvals.add(voter.seatId)
+      if (proposal.approvals.size === proposal.eligible.size) return this.#replaceHuman(room, proposal.target)
+    }
+    this.#publish(room)
+    return updated
+  }
+
+  #replaceHuman(room: Room, target: HumanSeat): LobbyAcknowledgement {
+    const index = room.seats.indexOf(target)
+    if (index < 0 || target.guest.connectionId || target.withdrawal || target.reconnectUntil === null) {
+      room.replacement = null
+      this.#publish(room)
+      return rejected('replacement-unavailable', 'That player no longer has a disconnected seat to replace.')
+    }
+    const bot = newBotSeat(room, target.seatId)
+    room.seats[index] = bot
+    room.replacement = null
+    room.spectators.add(target.guest)
+    this.#scheduleGuestExpiry(target.guest, IDLE_ROOM_MS)
+
+    const match = room.match
+    if (!match) this.#resetReady(room)
+    else if (!match.hand.settlement) {
+      const participants = new Map(match.hand.participants)
+      participants.set(bot.seatId, { kind: bot.kind, displayName: bot.displayName })
+      match.hand = { ...match.hand, participants }
+    }
     this.#publish(room)
     return updated
   }
@@ -408,7 +586,9 @@ export class LobbyService {
     const seat = findSeat(room, guest)
     guest.room = undefined
     room.spectators.delete(guest)
+    this.#cancelReservation(room, guest)
     if (seat) {
+      room.replacement = null
       const match = room.match
       if (!match) {
         this.#removeSeat(room, seat)
@@ -417,8 +597,7 @@ export class LobbyService {
       } else if (match.outcome) {
         this.#removeSeat(room, seat)
       } else if (match.hand.settlement) {
-        const stack = match.hand.settlement.stacks.find(({ seatId }) => seatId === seat.seatId)!.stack
-        this.#recordExit(room, match, seat, reason, stack)
+        this.#recordExit(room, match, seat, reason)
       } else {
         // Preserve hand eligibility until the engine settles, while ending guest control immediately.
         seat.reconnectUntil = null
@@ -438,6 +617,7 @@ export class LobbyService {
 
   #removeSeat(room: Room, seat: Seat): void {
     room.seats.splice(room.seats.indexOf(seat), 1)
+    if (seat.kind === 'human') room.replacement = null
   }
 
   #scheduleGuestExpiry(guest: Guest, delay: number): void {
@@ -539,10 +719,10 @@ export class LobbyService {
   }
 }
 
-function freeSeatId(room: Room): number {
-  let seatId = 0
-  while (room.seats.some((seat) => seat.seatId === seatId)) seatId++
-  return seatId
+function newBotSeat(room: Room, seatId: number): BotSeat {
+  let number = 1
+  while (room.seats.some((seat) => seat.kind === 'bot' && seat.displayName === `Bot ${number}`)) number++
+  return { kind: 'bot', seatId, displayName: `Bot ${number}` }
 }
 
 function roomGuests(room: Room): Guest[] {
@@ -555,7 +735,7 @@ function roomGuests(room: Room): Guest[] {
 function assertChipSupply(match: RoomMatch): void {
   const { state, settlement } = match.hand
   const tableChips = settlement
-    ? settlement.stacks.reduce((total, { seatId, stack }) => total + (match.exits.some((exit) => exit.seatId === seatId) ? 0 : stack), 0)
+    ? [...match.nextStacks.values()].reduce((total, stack) => total + stack, 0)
     : state.players.reduce((total, { stack, committedThisHand }) => total + stack + committedThisHand, 0)
-  if (tableChips + retiredChips(match) !== match.totalChips) throw new Error('Match chip supply changed.')
+  if (tableChips + retiredChips(match) !== totalChips(match)) throw new Error('Match chip supply changed.')
 }

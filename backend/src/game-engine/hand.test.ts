@@ -1,4 +1,4 @@
-import { DEFAULT_MATCH_SETTINGS, MAX_PLAYERS, MAX_STARTING_STACK } from '@cg-poker/shared'
+import { DEFAULT_MATCH_SETTINGS, MAX_PLAYERS, MAX_TABLE_CHIPS } from '@cg-poker/shared'
 import { expect, test } from 'vitest'
 
 import { dealHand, dealNextStreet, type DealtHand } from './hand.js'
@@ -156,5 +156,5 @@ test('rejects invalid decks, seats and chip amounts before starting a hand', () 
   expect(() => deal(seats(1, 2), button)).toThrow('first button')
   expect(() => deal([...seats(0), { seatId: 1, stack: 0 }], button)).toThrow('At least two seats')
   expect(() => deal([...seats(0), { seatId: 1, stack: -1 }], button)).toThrow('non-negative chips')
-  expect(() => deal([...seats(0), { seatId: 1, stack: MAX_PLAYERS * MAX_STARTING_STACK }], button)).toThrow('chip supply')
+  expect(() => deal([...seats(0), { seatId: 1, stack: MAX_TABLE_CHIPS }], button)).toThrow('chip supply')
 })

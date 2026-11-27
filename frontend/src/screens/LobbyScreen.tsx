@@ -4,6 +4,7 @@ import {
 } from '@cg-poker/shared'
 import { useState, type FormEvent } from 'react'
 
+import { BotReplacementControls, BotTakeoverControls } from './BotSeatControls'
 import { RoomInvite } from './RoomInvite'
 
 const chips = new Intl.NumberFormat()
@@ -105,6 +106,8 @@ export function LobbyScreen({ room, disabled, onCommand, onLeave }: {
           )}
         </section>
       </div>
+      <BotReplacementControls room={room} disabled={disabled} onCommand={onCommand} />
+      <BotTakeoverControls room={room} disabled={disabled} onCommand={onCommand} />
       <section className="panel" aria-label="Lobby controls">
         {ownSeat && (
           <>

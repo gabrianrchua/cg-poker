@@ -3,6 +3,8 @@ import type {
 } from '@cg-poker/shared'
 import type { FormEvent } from 'react'
 
+import { BotReplacementControls, BotTakeoverControls } from './BotSeatControls'
+import { LateSeatControls } from './LateSeatControls'
 import { RoomInvite } from './RoomInvite'
 
 const chips = new Intl.NumberFormat()
@@ -147,7 +149,7 @@ export function TableScreen({ room, disabled, onCommand, onLeave }: {
   const name = (seatId: number) => table.players.find((player) => player.seatId === seatId)?.displayName ?? `Seat ${seatId + 1}`
   const awaitingTurn = turn && table.players.find((player) => player.seatId === turn.seatId && player.reconnectUntil !== null)
   const awaitingDeal = room.stage === 'between-hands' && !room.canDealNext
-  const exits = new Map(room.match.exits.map((exit) => [exit.seatId, exit]))
+  const seats = new Map(room.seats.filter((seat) => seat.nextHandStack === null).map((seat) => [seat.seatId, seat]))
 
   function act(action: BettingAction) {
     if (!turn || !acting || disabled) return
@@ -166,7 +168,7 @@ export function TableScreen({ room, disabled, onCommand, onLeave }: {
       {room.stage === 'finished' && (
         <section className="panel notice" aria-labelledby="match-result-heading">
           <h2 id="match-result-heading">Match complete</h2>
-          <p role="status">{room.outcome.kind === 'winner' ? `${name(room.outcome.seatId)} wins the match!` : matchEndMessages[room.outcome.kind]}</p>
+          <p role="status">{room.outcome.kind === 'winner' ? `${room.outcome.displayName} wins the match!` : matchEndMessages[room.outcome.kind]}</p>
         </section>
       )}
       <section className="panel board-panel" aria-labelledby="board-heading">
@@ -184,10 +186,13 @@ export function TableScreen({ room, disabled, onCommand, onLeave }: {
         <p role="status">{awaitingTurn ? `Waiting for ${awaitingTurn.displayName} to reconnect`
           : turn ? (acting ? 'Your turn' : `${name(turn.seatId)} to act`) : 'Hand complete'}</p>
         {table.lastAction && (
-          <p className="muted">{name(table.lastAction.seatId)} {actionSummary(table.lastAction)}{table.lastAction.automatic ? ' automatically' : ''}.</p>
+          <p className="muted">{table.lastAction.displayName} {actionSummary(table.lastAction)}{table.lastAction.automatic ? ' automatically' : ''}.</p>
         )}
       </section>
       {room.stage !== 'playing' && <HandResult table={room.table} name={name} />}
+      <BotReplacementControls room={room} disabled={disabled} onCommand={onCommand} />
+      <LateSeatControls room={room} disabled={disabled} onCommand={onCommand} />
+      <BotTakeoverControls room={room} disabled={disabled} onCommand={onCommand} />
       {room.stage === 'between-hands' && (
         <section className="panel" aria-label="Next hand">
           {awaitingDeal && <p role="status">Waiting for disconnected players to reconnect before the next deal.</p>}
@@ -198,7 +203,7 @@ export function TableScreen({ room, disabled, onCommand, onLeave }: {
           ) : !awaitingDeal && <p role="status">Waiting for the next hand.</p>}
         </section>
       )}
-      {own && (
+      {own?.holeCards && (
         <section className="panel private-hand" aria-labelledby="private-hand-heading">
           <h2 id="private-hand-heading">Your cards</h2>
           <CardRow cards={own.holeCards} />
@@ -213,32 +218,55 @@ export function TableScreen({ room, disabled, onCommand, onLeave }: {
           {table.players.map((player) => (
             <li key={player.seatId} className={player.seatId === turn?.seatId ? 'acting-seat' : undefined}>
               <div className="table-meta">
-                <strong>{player.displayName}{player.seatId === own?.seatId && <span className="muted"> (you)</span>}</strong>
+                <strong>{seats.get(player.seatId)?.displayName ?? player.displayName}{player.seatId === own?.seatId && !player.exitReason && <span className="muted"> (you)</span>}</strong>
                 <strong>{chips.format(player.stack)} chips</strong>
               </div>
               <div className="seat-status muted">
-                {player.kind === 'bot' && <span>Bot</span>}
+                {(seats.get(player.seatId)?.kind ?? player.kind) === 'bot' && <span>Bot</span>}
+                {room.takeovers.some(({ seatId }) => seatId === player.seatId) && <span>Takeover reserved</span>}
                 {player.seatId === buttonSeatId && <span>Dealer</span>}
                 {player.seatId === smallBlindSeatId && <span>Small blind</span>}
                 {player.seatId === bigBlindSeatId && <span>Big blind</span>}
                 {player.folded && <span>Folded</span>}
                 {player.reconnectUntil !== null && <span>Disconnected</span>}
                 {player.withdrawal && <span>Leaving after this hand</span>}
-                {exits.has(player.seatId) && <span>{exitLabels[exits.get(player.seatId)!.reason]}</span>}
+                {player.exitReason && <span>{exitLabels[player.exitReason]}</span>}
                 {turn && player.stack === 0 && !player.folded && <span>All in</span>}
                 {turn && turn.seatId === player.seatId && <span>To act</span>}
               </div>
               {turn && <span className="muted">{chips.format(player.committedThisStreet)} this round · {chips.format(player.committedThisHand)} in pot</span>}
             </li>
           ))}
+          {room.seats.map(({ seatId, displayName, nextHandStack }) => nextHandStack !== null && (
+            <li key={`new-${seatId}`}>
+              <div className="table-meta">
+                <strong>{displayName}{seatId === own?.seatId && <span className="muted"> (you)</span>}</strong>
+                <strong>{chips.format(nextHandStack)} chips</strong>
+              </div>
+              {room.stage === 'between-hands' && <span className="seat-status muted">Joins next hand</span>}
+            </li>
+          ))}
         </ul>
       </section>
+      {room.match.lateEntries.length > 0 && (
+        <section className="panel" aria-labelledby="late-entries-heading">
+          <h2 id="late-entries-heading">Late arrivals</h2>
+          <ul className="seat-list">
+            {room.match.lateEntries.map((entry, index) => (
+              <li key={index}>
+                <strong>{entry.displayName}</strong>
+                <span className="muted">Joined with {chips.format(entry.chips)} chips after hand {entry.afterHandId}</span>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
       {room.match.exits.length > 0 && (
         <section className="panel" aria-labelledby="match-exits-heading">
           <h2 id="match-exits-heading">Departures</h2>
           <ul className="seat-list">
-            {room.match.exits.map((exit) => (
-              <li key={exit.seatId}>
+            {room.match.exits.map((exit, index) => (
+              <li key={index}>
                 <strong>{exit.displayName}</strong>
                 <span className="muted">{exitLabels[exit.reason]}{exit.retiredChips > 0 ? ` · ${chips.format(exit.retiredChips)} chips retired` : ''}</span>
               </li>

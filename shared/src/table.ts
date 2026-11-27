@@ -2,28 +2,41 @@ import { z } from 'zod'
 
 export const MAX_PLAYERS = 8
 export const MAX_STARTING_STACK = 1_000_000
+export const LAST_LATE_SEATING_HAND = 3
+// Each eligible boundary can add at most one starting stack per chair to play.
+export const MAX_TABLE_CHIPS = MAX_PLAYERS * MAX_STARTING_STACK * (1 + LAST_LATE_SEATING_HAND)
 export const SeatIdSchema = z.number().int().min(0).max(MAX_PLAYERS - 1)
 
-const chipCount = z.number().int().min(0).max(MAX_PLAYERS * MAX_STARTING_STACK)
+export const TableChipCountSchema = z.number().int().min(0).max(MAX_TABLE_CHIPS)
+const chipCount = TableChipCountSchema
 const positiveChips = chipCount.min(1)
 export const HandSequenceSchema = z.number().int().positive()
 
 const withdrawalReason = z.enum(['left', 'timeout'])
+const exitReason = z.enum(['busted', ...withdrawalReason.options])
 const matchExit = z.strictObject({
   seatId: SeatIdSchema,
   displayName: z.string(),
-  reason: z.enum(['busted', ...withdrawalReason.options]),
+  reason: exitReason,
   retiredChips: chipCount,
+})
+
+const lateEntry = z.strictObject({
+  seatId: SeatIdSchema,
+  displayName: z.string(),
+  chips: positiveChips.max(MAX_STARTING_STACK),
+  afterHandId: HandSequenceSchema.max(LAST_LATE_SEATING_HAND),
 })
 
 export const MatchProgressSchema = z.strictObject({
-  totalChips: positiveChips,
-  retiredChips: chipCount,
-  exits: z.array(matchExit).max(MAX_PLAYERS).readonly(),
+  totalChips: z.number().int().positive(),
+  retiredChips: z.number().int().nonnegative(),
+  exits: z.array(matchExit).readonly(),
+  lateEntries: z.array(lateEntry).readonly(),
 })
 
 export const MatchOutcomeSchema = z.discriminatedUnion('kind', [
-  z.strictObject({ kind: z.literal('winner'), seatId: SeatIdSchema }),
+  z.strictObject({ kind: z.literal('winner'), seatId: SeatIdSchema, displayName: z.string() }),
   z.strictObject({ kind: z.literal('bots-remaining') }),
   z.strictObject({ kind: z.literal('closed') }),
 ])
@@ -58,6 +71,8 @@ export const TablePlayerSelfSchema = z.strictObject({
   legalActions: z.array(legalAction).max(5).readonly(),
 })
 
+export const SettledTablePlayerSelfSchema = TablePlayerSelfSchema.extend({ holeCards: holeCards.nullable() })
+
 const publicTable = z.strictObject({
   handId: HandSequenceSchema,
   street,
@@ -74,6 +89,7 @@ const publicTable = z.strictObject({
     connected: z.boolean(),
     reconnectUntil: z.number().int().positive().nullable(),
     withdrawal: withdrawalReason.nullable(),
+    exitReason: exitReason.nullable(),
     stack: chipCount,
     committedThisStreet: chipCount,
     committedThisHand: chipCount,
@@ -81,6 +97,7 @@ const publicTable = z.strictObject({
   })).max(MAX_PLAYERS),
   lastAction: z.strictObject({
     seatId: SeatIdSchema,
+    displayName: z.string(),
     action: BettingActionSchema,
     chipsPaid: chipCount,
     street,
@@ -117,6 +134,7 @@ export type LegalAction = z.infer<typeof legalAction>
 export type Street = z.infer<typeof street>
 export type WithdrawalReason = z.infer<typeof withdrawalReason>
 export type MatchExit = z.infer<typeof matchExit>
+export type LateEntry = z.infer<typeof lateEntry>
 export type MatchOutcome = z.infer<typeof MatchOutcomeSchema>
 export type PlayingTable = z.infer<typeof PlayingTableSchema>
 export type SettledTable = z.infer<typeof SettledTableSchema>

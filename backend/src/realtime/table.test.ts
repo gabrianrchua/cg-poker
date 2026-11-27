@@ -87,6 +87,9 @@ async function connect(server: HttpServer, credential?: string) {
   return {
     poll,
     command,
+    async disconnect() {
+      expect(await request(server, 'POST', sid, '41')).toBe('ok')
+    },
     view() {
       if (!snapshot) throw new Error('Expected a room snapshot.')
       return snapshot
@@ -260,7 +263,7 @@ test('Socket.IO delivers only the owner’s cards and legal options until a cont
   }
 })
 
-test('Socket.IO hides the cards of an uncontested winner from current and late spectators', async () => {
+test('Socket.IO hides the cards of an uncontested winner from a spectator and a late arrival', async () => {
   const server = wireServer()
   try {
     const players = await Promise.all([connect(server.http), connect(server.http)])
@@ -287,11 +290,15 @@ test('Socket.IO hides the cards of an uncontested winner from current and late s
       },
     })
     const late = await connect(server.http)
-    await bootstrap(late, 'Late spectator')
-    expect(await late.command({ type: 'room.enter', code, role: 'player' })).toMatchObject({ ok: false, code: 'seating-closed' })
-    expect((await late.command({ type: 'room.enter', code, role: 'spectator' })).ok).toBe(true)
+    await bootstrap(late, 'Late arrival')
+    expect((await late.command({ type: 'room.enter', code, role: 'player' })).ok).toBe(true)
     if (result.stage !== 'between-hands') throw new Error('Expected a settled hand.')
-    expect(late.view()).toMatchObject({ stage: 'between-hands', self: { role: 'spectator' }, table: result.table })
+    expect(late.view()).toMatchObject({
+      stage: 'between-hands', self: { role: 'player', seatId: 2, holeCards: null }, table: result.table,
+      match: { totalChips: 3000, lateEntries: [{ seatId: 2, chips: 1000, afterHandId: 1 }] },
+    })
+    expect((await late.command({ type: 'table.deal-next', code, handId: 1 })).ok).toBe(true)
+    expect(playing(late)).toMatchObject({ self: { role: 'player', seatId: 2, holeCards: expect.any(Array) }, table: { handId: 2 } })
   } finally {
     await server.close()
   }
@@ -339,6 +346,38 @@ test('a timed bot action reaches the host and spectator through the live table s
       hostView = host!.view()
     }
     expect(hostView).toMatchObject({ self: { role: 'player', seatId: 0 }, table: { lastAction: { seatId: 1 } } })
+  } finally {
+    await server.close()
+  }
+})
+
+test('a Socket.IO disconnect can be replaced and taken over without sending the previous hole cards', async () => {
+  const server = wireServer()
+  try {
+    const { players, watcher } = await tableGuests(server.http, 2)
+    const code = await seatRoom(players, watcher)
+    await startRoom(players, watcher, code)
+    const { seatId } = playing(watcher).table.turn
+    const disconnected = players[seatId]!
+    const remaining = players.find((player) => player !== disconnected)!
+    await disconnected.disconnect()
+    await watcher.poll()
+    const target = watcher.view().seats.find((seat) => seat.seatId === seatId)!
+    expect(target.reconnectUntil).toEqual(expect.any(Number))
+    expect(await remaining.command({
+      type: 'room.propose-replacement', code, seatId, reconnectUntil: target.reconnectUntil!,
+    })).toMatchObject({ ok: true })
+    expect(await watcher.command({ type: 'room.takeover', code, seatId })).toMatchObject({ ok: true })
+
+    let room = watcher.view()
+    while (room.stage === 'playing') {
+      expect(room.self).toEqual({ role: 'spectator' })
+      await watcher.poll()
+      room = watcher.view()
+    }
+    expect(room).toMatchObject({ stage: 'between-hands', self: { role: 'player', seatId, holeCards: null }, takeovers: [] })
+    expect(await watcher.command({ type: 'table.deal-next', code, handId: 1 })).toMatchObject({ ok: true })
+    expect(playing(watcher)).toMatchObject({ self: { role: 'player', seatId, holeCards: expect.any(Array) }, table: { handId: 2 } })
   } finally {
     await server.close()
   }

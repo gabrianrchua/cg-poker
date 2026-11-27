@@ -1,16 +1,42 @@
 import type { RoomEntry, RoomSnapshot, SettledTable } from '@cg-poker/shared'
 
 import { getLegalActions } from '../game-engine/index.js'
-import { canDealNext, canStart, findHost, findSeat, retiredChips, roomStage, seatDisplayName, type Guest, type Room } from './model.js'
+import {
+  canDealNext, canStart, findHost, findReservation, findSeat, freeSeatId, lateSeatingOpen, retiredChips, roomStage,
+  seatDisplayName, totalChips, type Guest, type Room,
+} from './model.js'
 
-export function projectRoomEntry(room: Room): RoomEntry {
-  return { code: room.code, stage: roomStage(room), playerCount: room.seats.filter((seat) => seat.kind === 'bot' || !seat.withdrawal).length }
+function projectLateSeating(room: Room, guest: Guest): RoomEntry['lateSeating'] {
+  const { match } = room
+  if (!match) return null
+  const reservation = findReservation(room, guest)?.[1]
+  if (reservation?.kind === 'takeover') return null
+  const { startingStack } = room.settings
+  if (!lateSeatingOpen(match)) return { status: 'closed', startingStack }
+  if (reservation) return { status: 'reserved', startingStack }
+  if (match.seatedGuests.has(guest)) return { status: 'ineligible', startingStack }
+  return { status: freeSeatId(room) === undefined ? 'full' : 'open', startingStack }
+}
+
+export function projectRoomEntry(room: Room, guest: Guest): RoomEntry {
+  const stage = roomStage(room)
+  const reservedVacancies = Array.from(room.reservations.values()).filter(({ kind }) => kind === 'late-seat').length
+  return {
+    code: room.code,
+    stage,
+    playerCount: room.seats.length + reservedVacancies,
+    lateSeating: projectLateSeating(room, guest),
+    takeoverSeats: stage === 'finished' || room.match?.eliminatedGuests.has(guest) ? []
+      : room.seats.flatMap((seat) => seat.kind === 'bot' && !room.reservations.has(seat.seatId)
+      ? [{ seatId: seat.seatId, displayName: seat.displayName }] : []),
+  }
 }
 
 export function projectRoom(room: Room, guest: Guest): RoomSnapshot {
   const seat = findSeat(room, guest)
   const seated = room.seats.filter((seat) => seat.kind === 'bot' || !seat.withdrawal)
   const host = findHost(room)
+  const { match, replacement } = room
 
   const common = {
     code: room.code,
@@ -24,11 +50,27 @@ export function projectRoom(room: Room, guest: Guest): RoomSnapshot {
       host: player === host,
       connected: player.kind === 'bot' || player.guest.connectionId !== undefined,
       ready: player.kind === 'bot' || player.ready,
+      reconnectUntil: player.kind === 'human' ? player.reconnectUntil : null,
+      nextHandStack: match?.hand.settlement && (!match.hand.participants.has(player.seatId) || match.hand.departures.has(player.seatId))
+        ? match.nextStacks.get(player.seatId) ?? null : null,
     })).sort((left, right) => left.seatId - right.seatId),
     spectatorCount: Array.from(room.spectators).filter((spectator) => spectator.connectionId !== undefined).length,
+    canTakeOver: !seat && !match?.outcome && !match?.eliminatedGuests.has(guest)
+      && findReservation(room, guest)?.[1].kind !== 'late-seat',
+    takeovers: [...room.reservations].flatMap(([seatId, { kind, guest: requester }]) => kind === 'takeover'
+      ? [{ seatId, isMine: guest === requester }] : []),
+    lateSeating: projectLateSeating(room, guest),
+    replacement: replacement && {
+      proposalId: replacement.proposalId,
+      targetSeatId: replacement.target.seatId,
+      proposerSeatId: replacement.proposerSeatId,
+      approvalCount: replacement.approvals.size,
+      requiredApprovals: replacement.eligible.size,
+      voter: !seat || !replacement.eligible.has(seat.seatId) ? 'ineligible' as const
+        : replacement.approvals.has(seat.seatId) ? 'approved' as const : 'eligible' as const,
+    },
   }
   const spectator = { role: 'spectator' } as const
-  const match = room.match
   if (!match) {
     return {
       ...common,
@@ -39,8 +81,8 @@ export function projectRoom(room: Room, guest: Guest): RoomSnapshot {
 
   const { hand } = match
   const { state, settlement } = hand
-  const progress = { totalChips: match.totalChips, retiredChips: retiredChips(match), exits: [...match.exits] }
-  const own = state.players.find(({ seatId }) => seatId === seat?.seatId)
+  const progress = { totalChips: totalChips(match), retiredChips: retiredChips(match), exits: [...match.exits], lateEntries: [...match.lateEntries] }
+  const own = seat && hand.handId > seat.seatedAfterHand ? state.players.find(({ seatId }) => seatId === seat.seatId) : undefined
   const self = own ? {
     role: 'player' as const,
     seatId: own.seatId,
@@ -54,8 +96,8 @@ export function projectRoom(room: Room, guest: Guest): RoomSnapshot {
     board: state.board,
     lastAction: hand.lastAction,
     players: state.players.map((player) => {
-      const participant = room.seats.find(({ seatId }) => seatId === player.seatId)
-      const exited = match.exits.some(({ seatId }) => seatId === player.seatId)
+      const exitReason = hand.departures.get(player.seatId) ?? null
+      const participant = exitReason === null ? room.seats.find(({ seatId }) => seatId === player.seatId) : undefined
       return {
         seatId: player.seatId,
         ...hand.participants.get(player.seatId)!,
@@ -63,7 +105,8 @@ export function projectRoom(room: Room, guest: Guest): RoomSnapshot {
           || (participant.guest.connectionId !== undefined && !participant.withdrawal)),
         reconnectUntil: participant?.kind === 'human' ? participant.reconnectUntil : null,
         withdrawal: participant?.kind === 'human' ? participant.withdrawal : null,
-        stack: exited ? 0 : (settlement?.stacks.find(({ seatId }) => seatId === player.seatId)?.stack ?? player.stack),
+        exitReason,
+        stack: settlement ? (exitReason ? 0 : match.nextStacks.get(player.seatId)!) : player.stack,
         folded: player.folded,
         committedThisStreet: player.committedThisStreet,
         committedThisHand: player.committedThisHand,
@@ -84,7 +127,7 @@ export function projectRoom(room: Room, guest: Guest): RoomSnapshot {
         }
     const settled = {
       ...common,
-      self,
+      self: seat && !own ? { role: 'player' as const, seatId: seat.seatId, holeCards: null, legalActions: [] } : self,
       match: progress,
       table: { ...table, result, pots: settlement.pots, refund: settlement.refund },
     }

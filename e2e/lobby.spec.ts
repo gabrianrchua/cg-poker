@@ -100,6 +100,71 @@ test('a host can fill a seat with a bot and play a hand while a guest watches', 
   await expect(watcher.getByRole('heading', { name: 'Hand 2 · Preflop' })).toBeVisible()
 })
 
+test('players replace a disconnected seat and a guest takes it over at the next hand', async ({ openGuest }) => {
+  const players = await Promise.all([openGuest(), openGuest(), openGuest()] as const)
+  const watcher = await openGuest()
+  const [host, second, third] = players
+  const invite = await openRoom(host, 'Sam')
+  await enterFromInvite(second, invite, 'Lee', 'player')
+  await enterFromInvite(third, invite, 'Jess', 'player')
+  await enterFromInvite(watcher, invite, 'Alex', 'watcher')
+  await readyAll(players)
+  await host.getByRole('button', { name: 'Deal first hand' }).click()
+
+  const disconnected = await actingGuest(players)
+  const remaining = players.filter((page) => page !== disconnected)
+  const [proposer, voter] = remaining as [Page, Page]
+  await disconnected.goto('about:blank')
+  await proposer.getByRole('button', { name: /^Replace .+ with a bot$/u }).click()
+  await expect(watcher.getByText('1 of 2 players approved.', { exact: false })).toBeVisible()
+  await expect(watcher.getByRole('button', { name: 'Approve replacement' })).toHaveCount(0)
+  await voter.getByRole('button', { name: 'Approve replacement' }).click()
+
+  await watcher.getByRole('button', { name: 'Reserve Bot 1' }).click()
+  await expect(watcher.getByText(/You’ve reserved Bot 1/u)).toBeVisible()
+  const privateHand = watcher.getByRole('region', { name: 'Your cards' })
+  await expect(privateHand).toHaveCount(0)
+
+  const first = await actingGuest(remaining)
+  const last = first === proposer ? voter : proposer
+  await first.getByRole('button', { name: 'Fold', exact: true }).click()
+  const lastFold = last.getByRole('button', { name: 'Fold', exact: true })
+  await expect(lastFold.or(last.getByRole('heading', { name: 'Hand result' }))).toBeVisible()
+  if (await lastFold.isVisible()) await lastFold.click()
+
+  await expect(watcher.getByRole('heading', { name: 'Hand result' })).toBeVisible()
+  await expect(watcher.getByRole('listitem').filter({ hasText: 'Alex' })).toContainText('(you)')
+  await expect(privateHand).toHaveCount(0)
+  await watcher.getByRole('button', { name: 'Deal next hand' }).click()
+  await expect(privateHand.getByRole('img', { name: cardName })).toHaveCount(2)
+})
+
+test('a guest reserves an open seat from an invite and gets chips after payouts', async ({ openGuest }) => {
+  const [host, other, newcomer] = await Promise.all([openGuest(), openGuest(), openGuest()] as const)
+  const invite = await openRoom(host, 'Sam')
+  await enterFromInvite(other, invite, 'Lee', 'player')
+  await readyAll([host, other])
+  await host.getByRole('button', { name: 'Deal first hand' }).click()
+  await expect(host.getByRole('heading', { name: 'Poker table' })).toBeVisible()
+
+  await newcomer.goto(invite)
+  await continueAs(newcomer, 'Alex')
+  await newcomer.getByRole('button', { name: 'Reserve open seat' }).click()
+  await expect(newcomer.getByRole('status').filter({ hasText: 'Seat reserved.' })).toContainText('1,000 chips')
+  const privateHand = newcomer.getByRole('region', { name: 'Your cards' })
+  await expect(privateHand).toHaveCount(0)
+
+  const actor = await actingGuest([host, other])
+  await actor.getByRole('button', { name: 'Fold', exact: true }).click()
+  const roster = newcomer.getByRole('region', { name: 'Players', exact: true })
+  await expect(roster.getByRole('listitem').filter({ hasText: 'Alex' })).toContainText('1,000 chips')
+  await expect(newcomer.getByRole('region', { name: 'Late arrivals' })).toContainText('Joined with 1,000 chips after hand 1')
+  await expect(privateHand).toHaveCount(0)
+  await newcomer.getByRole('button', { name: 'Deal next hand' }).click()
+  await expect(newcomer.getByRole('heading', { name: 'Hand 2 · Preflop' })).toBeVisible()
+  await expect(privateHand.getByRole('img', { name: cardName })).toHaveCount(2)
+})
+
 test('two players deal again and finish the match while a third browser watches', async ({ openGuest }) => {
   const [host, player, watcher] = await Promise.all([openGuest(), openGuest(), openGuest()] as const)
 

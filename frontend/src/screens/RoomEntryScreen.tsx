@@ -1,14 +1,17 @@
 import { MAX_PLAYERS, type RoomEntry } from '@cg-poker/shared'
 import { useEffect, useState } from 'react'
 
+import { LateSeatDetails } from './LateSeatControls'
+
 type Lookup = { entry: RoomEntry } | { error: string }
 
-export function RoomEntryScreen({ code, online, disabled, onInspect, onEnter }: {
+export function RoomEntryScreen({ code, online, disabled, onInspect, onEnter, onTakeover }: {
   code: string
   online: boolean
   disabled: boolean
   onInspect: (code: string) => Promise<RoomEntry>
   onEnter: (role: 'player' | 'spectator') => void
+  onTakeover: (seatId: number) => void
 }) {
   const [lookup, setLookup] = useState<Lookup | null>(null)
   const [attempt, setAttempt] = useState(0)
@@ -44,17 +47,36 @@ export function RoomEntryScreen({ code, online, disabled, onInspect, onEnter }: 
 
   const { entry } = lookup
   const full = entry.playerCount >= MAX_PLAYERS
-  const locked = entry.stage !== 'waiting'
+  const waiting = entry.stage === 'waiting'
+  const playing = entry.stage === 'playing'
+  const canJoin = waiting ? !full : entry.lateSeating?.status === 'open'
   return (
     <section className="panel">
       <h2>Room <span className="room-code">{entry.code}</span></h2>
-      <p>{entry.playerCount} of {MAX_PLAYERS} seats filled.</p>
-      {locked ? <p>Seating is closed. You can still watch.</p> : full && <p>All seats are taken. You can still watch.</p>}
+      <p>{entry.playerCount} of {MAX_PLAYERS} seats {waiting ? 'filled' : 'taken or reserved'}.</p>
+      {waiting && full && entry.takeoverSeats.length === 0 && <p>All seats are taken. You can still watch.</p>}
+      {entry.lateSeating && <LateSeatDetails seating={entry.lateSeating} playing={playing} />}
       <div className="actions">
-        <button type="button" disabled={disabled || full || locked} onClick={() => onEnter('player')}>Join as player</button>
+        <button type="button" disabled={disabled || !canJoin} onClick={() => onEnter('player')}>
+          {playing && canJoin ? 'Reserve open seat' : 'Join as player'}
+        </button>
         <button type="button" className="secondary" disabled={disabled} onClick={() => onEnter('spectator')}>Watch</button>
-        {full && !locked && <button type="button" className="secondary" disabled={disabled} onClick={checkAgain}>Check again</button>}
+        {full && (waiting || entry.lateSeating?.status === 'full') && (
+          <button type="button" className="secondary" disabled={disabled} onClick={checkAgain}>Check again</button>
+        )}
       </div>
+      {entry.takeoverSeats.length > 0 && (
+        <>
+          {entry.stage === 'playing' && <p>Reserve a bot to take over after this hand.</p>}
+          <div className="actions">
+            {entry.takeoverSeats.map(({ seatId, displayName }) => (
+              <button key={seatId} type="button" className="secondary" disabled={disabled} onClick={() => onTakeover(seatId)}>
+                {entry.stage === 'playing' ? 'Reserve' : 'Take over'} {displayName}
+              </button>
+            ))}
+          </div>
+        </>
+      )}
     </section>
   )
 }

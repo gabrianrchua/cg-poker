@@ -1,5 +1,6 @@
 import {
-  MIN_PLAYERS, type LobbyAcknowledgement, type MatchExit, type MatchOutcome, type MatchSettings,
+  LAST_LATE_SEATING_HAND, MAX_PLAYERS, MIN_PLAYERS,
+  type LateEntry, type LobbyAcknowledgement, type MatchExit, type MatchOutcome, type MatchSettings,
   type PlayingTable, type RoomEntry, type WithdrawalReason,
 } from '@cg-poker/shared'
 
@@ -18,6 +19,7 @@ export interface HumanSeat {
   readonly kind: 'human'
   readonly seatId: number
   readonly guest: Guest
+  readonly seatedAfterHand: number
   ready: boolean
   reconnectUntil: number | null
   withdrawal: WithdrawalReason | null
@@ -35,22 +37,42 @@ export interface RoomHand {
   readonly handId: number
   readonly turnId: number
   readonly participants: ReadonlyMap<number, { displayName: string; kind: Seat['kind'] }>
+  readonly departures: Map<number, MatchExit['reason']>
   readonly state: HandState
   readonly lastAction: PlayingTable['lastAction']
   readonly settlement: HandSettlement | null
 }
 
 export interface RoomMatch {
-  readonly totalChips: number
+  readonly initialChips: number
   readonly exits: MatchExit[]
+  readonly lateEntries: LateEntry[]
+  readonly nextStacks: Map<number, number>
+  readonly seatedGuests: Set<Guest>
+  readonly eliminatedGuests: Set<Guest>
   hand: RoomHand
   outcome: MatchOutcome | null
+}
+
+export interface ReplacementProposal {
+  readonly proposalId: string
+  readonly target: HumanSeat
+  readonly proposerSeatId: number
+  readonly eligible: ReadonlySet<number>
+  readonly approvals: Set<number>
+}
+
+interface SeatReservation {
+  readonly kind: 'takeover' | 'late-seat'
+  readonly guest: Guest
 }
 
 export interface Room {
   readonly code: string
   readonly seats: Seat[]
   readonly spectators: Set<Guest>
+  readonly reservations: Map<number, SeatReservation>
+  replacement: ReplacementProposal | null
   match: RoomMatch | undefined
   settings: MatchSettings
   revision: number
@@ -72,6 +94,26 @@ export function seatDisplayName(seat: Seat): string {
   return seat.kind === 'human' ? seat.guest.displayName : seat.displayName
 }
 
+export function newHumanSeat(seatId: number, guest: Guest, seatedAfterHand = 0): HumanSeat {
+  return { kind: 'human', seatId, guest, seatedAfterHand, ready: false, reconnectUntil: null, withdrawal: null }
+}
+
+export function freeSeatId(room: Room): number | undefined {
+  for (let seatId = 0; seatId < MAX_PLAYERS; seatId++) {
+    if (!room.reservations.has(seatId) && !room.seats.some((seat) => seat.seatId === seatId)) return seatId
+  }
+  return undefined
+}
+
+export function findReservation(room: Room, guest: Guest) {
+  return Array.from(room.reservations).find(([, reservation]) => reservation.guest === guest)
+}
+
+export function lateSeatingOpen(match: RoomMatch): boolean {
+  // An exit can retire zero chips when a disconnected all-in player busts at settlement.
+  return !match.outcome && match.hand.handId <= LAST_LATE_SEATING_HAND && !match.exits.some(({ retiredChips }) => retiredChips === 0)
+}
+
 export function canStart(room: Room, guest: Guest): boolean {
   return room.match === undefined
     && findHost(room)?.guest === guest
@@ -91,4 +133,8 @@ export function canDealNext(room: Room): boolean {
 
 export function retiredChips(match: RoomMatch): number {
   return match.exits.reduce((total, exit) => total + exit.retiredChips, 0)
+}
+
+export function totalChips(match: RoomMatch): number {
+  return match.lateEntries.reduce((total, entry) => total + entry.chips, match.initialChips)
 }

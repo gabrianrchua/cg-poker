@@ -1,4 +1,4 @@
-import { MAX_PLAYERS, MAX_STARTING_STACK, MIN_PLAYERS, MatchSettingsSchema, type MatchSettings, type Street } from '@cg-poker/shared'
+import { MAX_TABLE_CHIPS, MIN_PLAYERS, MatchSettingsSchema, type MatchSettings, type Street } from '@cg-poker/shared'
 
 import { copyDeck, type Card } from './cards.js'
 import { assignPositions, clockwiseAfter, isSeatId, type ButtonAssignment, type HandPositions } from './positions.js'
@@ -44,7 +44,7 @@ function seatsWithChips(seats: readonly SeatStack[]): readonly SeatStack[] {
     occupied.add(seatId)
     totalChips += stack
   }
-  if (totalChips > MAX_PLAYERS * MAX_STARTING_STACK) throw new RangeError('Stacks exceed the maximum chip supply.')
+  if (totalChips > MAX_TABLE_CHIPS) throw new RangeError('Stacks exceed the maximum chip supply.')
 
   const active = seats.filter((seat) => seat.stack > 0).sort((left, right) => left.seatId - right.seatId)
   if (active.length < MIN_PLAYERS) throw new RangeError('At least two seats need chips to deal a hand.')

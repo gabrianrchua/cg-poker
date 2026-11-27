@@ -54,7 +54,8 @@ function createMatch(seatCount: number, dealDeck?: typeof createDeck) {
   function table(connection = 'watcher') {
     const room = view(connection)
     if (room.stage === 'waiting') throw new Error('Expected a match.')
-    const stacks = room.table.players.reduce((total, player) => total + player.stack, 0)
+    const newStacks = room.seats.reduce((total, seat) => total + (seat.nextHandStack ?? 0), 0)
+    const stacks = room.table.players.reduce((total, player) => total + player.stack, newStacks)
     const committed = room.stage === 'playing' ? room.table.committedChips : 0
     expect(stacks + committed + room.match.retiredChips).toBe(room.match.totalChips)
     return room
@@ -96,7 +97,7 @@ test('only the ready host can deal, and a settings change invalidates earlier co
     const initialTarget = { code, lobbyVersion: view().lobbyVersion }
     expect(send('host', { type: 'room.start', ...initialTarget })).toMatchObject({ ok: false, code: 'not-ready' })
     expect(send('watcher', { type: 'room.inspect', code: code.toLowerCase() })).toEqual({
-      ok: true, result: { kind: 'room-entry', entry: { code, stage: 'waiting', playerCount: 1 } },
+      ok: true, result: { kind: 'room-entry', entry: { code, stage: 'waiting', playerCount: 1, takeoverSeats: [], lateSeating: null } },
     })
 
     expect(send('player', { type: 'room.enter', code, role: 'player' }).ok).toBe(true)
@@ -131,7 +132,9 @@ test('only the ready host can deal, and a settings change invalidates earlier co
     }
     expect(send('host', { type: 'room.start', ...latestTarget }).ok).toBe(true)
     expect(view('watcher').stage).toBe('playing')
-    expect(send('watcher', { type: 'room.enter', code, role: 'player' })).toMatchObject({ ok: false, code: 'seating-closed' })
+    expect(send('watcher', { type: 'room.enter', code, role: 'player' }).ok).toBe(true)
+    expect(view('watcher')).toMatchObject({ self: { role: 'spectator' }, lateSeating: { status: 'reserved' } })
+    expect(send('watcher', { type: 'room.cancel-late-seat', code }).ok).toBe(true)
     guest('late')
     expect(send('late', { type: 'room.enter', code, role: 'spectator' }).ok).toBe(true)
     expect(view('late')).toMatchObject({ stage: 'playing', spectatorCount: 2 })
@@ -161,7 +164,7 @@ test('seat IDs stay stable and the longest-seated player becomes host after a de
     expect(send('player-8', { type: 'room.enter', code, role: 'player' }).ok).toBe(true)
     expect(view('player-8')).toMatchObject({ self: { role: 'player', seatId: 0 }, spectatorCount: 0 })
     expect(view('player-1').seats.filter((seat) => seat.host)).toEqual([
-      { seatId: 1, displayName: 'player-1', kind: 'human', host: true, connected: true, ready: false },
+      { seatId: 1, displayName: 'player-1', kind: 'human', host: true, connected: true, ready: false, reconnectUntil: null, nextHandStack: null },
     ])
   } finally {
     lobby.dispose()
@@ -193,7 +196,7 @@ test('a seat can reconnect during its grace period, and spectators alone do not 
     lobby.disconnect('restored')
     vi.advanceTimersByTime(60_000)
     expect(view('player').seats).toEqual([
-      { seatId: 1, displayName: 'Lee', kind: 'human', host: true, connected: true, ready: false },
+      { seatId: 1, displayName: 'Lee', kind: 'human', host: true, connected: true, ready: false, reconnectUntil: null, nextHandStack: null },
     ])
     expect(lobby.connect('too-late', credential).guest).toBeNull()
     lobby.disconnect('player')
@@ -259,6 +262,7 @@ test('a bot takes its turn and settles the final payouts when the last human bus
   try {
     guest('host')
     guest('watcher')
+    guest('reserve')
     send('host', { type: 'room.create' })
     const { code } = view()
     const target = () => ({ code, lobbyVersion: view().lobbyVersion })
@@ -271,6 +275,7 @@ test('a bot takes its turn and settles the final payouts when the last human bus
 
     const act = { type: 'table.act', code, handId: 1 } as const
     expect(send('host', { ...act, turnId: 1, action: { kind: 'all-in' } }).ok).toBe(true)
+    expect(send('reserve', { type: 'room.takeover', code, seatId: 2 }).ok).toBe(true)
     vi.advanceTimersByTime(400)
     expect(send('watcher', { type: 'room.enter', code, role: 'spectator' }).ok).toBe(true)
     expect(view('watcher')).toMatchObject({ stage: 'playing', self: { role: 'spectator' }, table: { turn: { seatId: 1, turnId: 2 } } })
@@ -289,6 +294,7 @@ test('a bot takes its turn and settles the final payouts when the last human bus
       },
     })
     expect(view().self).toEqual({ role: 'spectator' })
+    expect(view('reserve')).toMatchObject({ stage: 'finished', self: { role: 'spectator' }, takeovers: [] })
     expect(send('host', { type: 'table.deal-next', code, handId: 1 })).toMatchObject({ ok: false, code: 'player-required' })
     vi.advanceTimersByTime(10_000)
     expect(view('watcher')).toBe(result)
@@ -301,7 +307,7 @@ test('carries stacks and blinds across hands, lets a short stack survive, and se
   const deck = createDeck()
   const ace = deck.find((card) => card.rank === 14 && card.suit === 'clubs')!
   let deals = 0
-  const { lobby, send, code, table, turn, act, checkDown, next } = createMatch(3, () => {
+  const { lobby, guest, send, code, table, turn, act, checkDown, next } = createMatch(3, () => {
     deals++
     return deals === 4 ? [deck[0]!, ace, ...deck.slice(1).filter((card) => card !== ace)] : deck
   })
@@ -328,6 +334,9 @@ test('carries stacks and blinds across hands, lets a short stack survive, and se
     expect(table().table.positions).toEqual({ buttonSeatId: 2, smallBlindSeatId: 0, bigBlindSeatId: 1 })
     const thirdTurn = turn()
     expect(thirdTurn.handId).toBe(3)
+    guest('late')
+    expect(send('late', { type: 'room.enter', code, role: 'player' }).ok).toBe(true)
+    expect(table('late')).toMatchObject({ self: { role: 'spectator' }, lateSeating: { status: 'reserved' }, match: { totalChips: 300 } })
     act(2, { kind: 'call' })
     act(0, { kind: 'call' })
     checkDown()
@@ -337,6 +346,10 @@ test('carries stacks and blinds across hands, lets a short stack survive, and se
       match: { retiredChips: 0, exits: [{ seatId: 1, reason: 'busted', retiredChips: 0 }] },
     })
     expect(table('player-1').self).toEqual({ role: 'spectator' })
+    expect(table('late')).toMatchObject({
+      stage: 'between-hands', self: { role: 'spectator' }, lateSeating: { status: 'closed' }, match: { totalChips: 300, lateEntries: [] },
+    })
+    expect(send('late', { type: 'room.enter', code, role: 'player' })).toMatchObject({ ok: false, code: 'seating-closed' })
     expect(next('player-1')).toMatchObject({ ok: false, code: 'player-required' })
 
     expect(next('player-2').ok).toBe(true)
@@ -356,6 +369,83 @@ test('carries stacks and blinds across hands, lets a short stack survive, and se
     expect(send('player-0', { type: 'room.leave', code }).ok).toBe(true)
     expect(table()).toMatchObject({ stage: 'finished', outcome: { kind: 'winner', seatId: 0 }, match: { retiredChips: 0 } })
     expect(deals).toBe(4)
+  } finally {
+    lobby.dispose()
+  }
+})
+
+test('reconnect holds and late reservations count toward capacity, and the new stack enters after payout', () => {
+  vi.useFakeTimers()
+  const { lobby, guest, send, code, credentials, table, turn, act, next } = createMatch(7)
+  try {
+    guest('other-guest')
+    lobby.disconnect('player-2')
+    const join = { type: 'room.enter', code, role: 'player' } as const
+    expect(send('watcher', join).ok).toBe(true)
+    expect(send('watcher', join).ok).toBe(true)
+    expect(table()).toMatchObject({ self: { role: 'spectator' }, lateSeating: { status: 'reserved' }, match: { totalChips: 700, lateEntries: [] } })
+    expect(send('other-guest', { type: 'room.inspect', code })).toMatchObject({
+      result: { entry: { playerCount: 8, lateSeating: { status: 'full' } } },
+    })
+    expect(send('other-guest', join)).toMatchObject({ ok: false, code: 'room-full' })
+    expect(send('watcher', { type: 'room.cancel-late-seat', code }).ok).toBe(true)
+    expect(send('other-guest', join).ok).toBe(true)
+    lobby.disconnect('other-guest')
+    expect(send('watcher', join).ok).toBe(true)
+
+    for (const seatId of [3, 4, 5, 6, 0, 1]) act(seatId, { kind: 'fold' })
+    expect(table()).toMatchObject({
+      stage: 'between-hands', canDealNext: false, self: { role: 'player', seatId: 7, holeCards: null, legalActions: [] },
+      match: { totalChips: 800, retiredChips: 0, lateEntries: [{ seatId: 7, displayName: 'watcher', chips: 100, afterHandId: 1 }] },
+      table: { handId: 1, result: { kind: 'uncontested', winnerSeatId: 2 } },
+    })
+    expect(table().seats[7]).toMatchObject({ seatId: 7, nextHandStack: 100 })
+    expect(next('watcher')).toMatchObject({ ok: false, code: 'reconnect-pending' })
+    lobby.connect('restored', credentials[2])
+    expect(next('watcher').ok).toBe(true)
+    expect(turn().handId).toBe(2)
+    expect(table()).toMatchObject({ self: { role: 'player', seatId: 7, holeCards: expect.any(Array) }, table: { positions: { bigBlindSeatId: 3 } } })
+    expect(table().table.players[7]).toMatchObject({ stack: 100, committedThisHand: 0, exitReason: null })
+  } finally {
+    lobby.dispose()
+  }
+})
+
+test('a vacated chair can be reused without changing the prior hand and fresh seating closes at deal four', () => {
+  const { lobby, guest, send, code, table, turn, act, next } = createMatch(3)
+  try {
+    act(0, { kind: 'fold' })
+    act(1, { kind: 'fold' })
+    const join = { type: 'room.enter', code, role: 'player' } as const
+    const leave = { type: 'room.leave', code } as const
+    expect(send('player-1', leave).ok).toBe(true)
+    expect(send('player-1', join)).toMatchObject({ ok: false, code: 'late-seat-ineligible' })
+    guest('first-newcomer')
+    expect(send('first-newcomer', join).ok).toBe(true)
+    expect(table().seats[1]).toMatchObject({ seatId: 1, displayName: 'first-newcomer', nextHandStack: 100 })
+    expect(send('first-newcomer', leave).ok).toBe(true)
+    guest('second-newcomer')
+    expect(send('second-newcomer', join).ok).toBe(true)
+    expect(table()).toMatchObject({ stage: 'between-hands', match: { totalChips: 500, retiredChips: 195 }, table: { handId: 1 } })
+    expect(table().table.players[1]).toMatchObject({ seatId: 1, displayName: 'player-1', stack: 0, exitReason: 'left' })
+    expect(table('second-newcomer').self).toMatchObject({ role: 'player', seatId: 1, holeCards: null })
+
+    for (const handId of [2, 3]) {
+      expect(next('player-0').ok).toBe(true)
+      expect(turn().handId).toBe(handId)
+      expect(table().table.players[1]).toMatchObject({ displayName: 'second-newcomer', exitReason: null })
+      while (table().stage === 'playing') {
+        const { seatId } = turn()
+        act(seatId, { kind: 'fold' }, table().table.players[seatId]!.displayName)
+      }
+    }
+    guest('last-arrival')
+    expect(send('last-arrival', join).ok).toBe(true)
+    expect(table('last-arrival')).toMatchObject({ self: { role: 'player', seatId: 3, holeCards: null }, match: { totalChips: 600 } })
+    expect(next('last-arrival').ok).toBe(true)
+    expect(turn().handId).toBe(4)
+    expect(table().lateSeating).toMatchObject({ status: 'closed' })
+    expect(send('watcher', join)).toMatchObject({ ok: false, code: 'seating-closed' })
   } finally {
     lobby.dispose()
   }
@@ -404,6 +494,123 @@ test('restores an acting seat during grace, then checks and folds automatically 
         refund: { seatId: 0, chips: 10 },
       },
     })
+  } finally {
+    lobby.dispose()
+  }
+})
+
+test('replacement requires unanimous approval and a reconnect or rejection cancels the vote', () => {
+  vi.useFakeTimers()
+  const { lobby, code, credentials, send, table, turn, act } = createMatch(3)
+  try {
+    act(0, { kind: 'call' })
+    const currentTurn = turn()
+    const propose = () => {
+      expect(send('player-0', {
+        type: 'room.propose-replacement', code, seatId: 1, reconnectUntil: table().seats[1]!.reconnectUntil!,
+      })).toMatchObject({ ok: true })
+      expect(table().replacement).toMatchObject({ targetSeatId: 1, approvalCount: 1, requiredApprovals: 2, voter: 'ineligible' })
+      expect(table('player-2').replacement?.voter).toBe('eligible')
+      return { type: 'room.vote-replacement', code, proposalId: table().replacement!.proposalId } as const
+    }
+
+    lobby.disconnect('player-1')
+    const first = propose()
+    expect(send('watcher', { ...first, vote: 'approve' })).toMatchObject({ ok: false, code: 'player-required' })
+    expect(turn()).toEqual(currentTurn)
+    lobby.connect('returns', credentials[1])
+    expect(table().replacement).toBeNull()
+    expect(send('player-2', { ...first, vote: 'approve' })).toMatchObject({ ok: false, code: 'replacement-stale' })
+
+    lobby.disconnect('returns')
+    const second = propose()
+    expect(send('player-2', { ...second, vote: 'reject' }).ok).toBe(true)
+    expect(table().replacement).toBeNull()
+    expect(table().seats[1]).toMatchObject({ kind: 'human', connected: false })
+
+    const third = propose()
+    expect(send('player-2', { ...third, vote: 'approve' }).ok).toBe(true)
+    expect(table()).toMatchObject({
+      replacement: null, match: { exits: [], retiredChips: 0 },
+      table: { players: [{}, { kind: 'bot', stack: 95, committedThisHand: 5, reconnectUntil: null }, {}] },
+    })
+    expect(turn()).toEqual(currentTurn)
+    lobby.connect('replaced', credentials[1])
+    expect(table('replaced').self).toEqual({ role: 'spectator' })
+    expect(send('replaced', {
+      type: 'table.act', code, handId: currentTurn.handId, turnId: currentTurn.turnId, action: { kind: 'fold' },
+    })).toMatchObject({ ok: false, code: 'player-required' })
+    vi.advanceTimersByTime(650)
+    expect(table()).toMatchObject({ table: { turn: { seatId: 2 }, lastAction: { seatId: 1, displayName: 'Bot 1' } } })
+  } finally {
+    lobby.dispose()
+  }
+})
+
+test('one connected player can replace between hands and the next guest receives no previous hole cards', () => {
+  vi.useFakeTimers()
+  const { lobby, code, guest, send, table, act } = createMatch(2)
+  try {
+    act(0, { kind: 'fold' })
+    expect(table('player-1').self).toMatchObject({ role: 'player', holeCards: expect.arrayContaining([expect.any(Object)]) })
+    lobby.disconnect('player-1')
+    expect(table()).toMatchObject({ stage: 'between-hands', canDealNext: false })
+    expect(send('player-0', {
+      type: 'room.propose-replacement', code, seatId: 1, reconnectUntil: table().seats[1]!.reconnectUntil!,
+    })).toMatchObject({ ok: true })
+    expect(table()).toMatchObject({ stage: 'between-hands', canDealNext: true, replacement: null })
+
+    guest('new-player')
+    expect(send('new-player', { type: 'room.takeover', code, seatId: 1 }).ok).toBe(true)
+    expect(table('new-player')).toMatchObject({
+      self: { role: 'player', seatId: 1, holeCards: null, legalActions: [] },
+      table: { players: [{ stack: 95 }, { displayName: 'player-1', stack: 105 }] },
+    })
+    expect(send('new-player', { type: 'table.deal-next', code, handId: 1 }).ok).toBe(true)
+    expect(table('new-player')).toMatchObject({
+      stage: 'playing', self: { role: 'player', seatId: 1, holeCards: expect.arrayContaining([expect.any(Object)]) },
+      table: { handId: 2, players: [{ stack: 85 }, { displayName: 'new-player', stack: 100 }] },
+    })
+  } finally {
+    lobby.dispose()
+  }
+})
+
+test('a live takeover is exclusive, can be canceled, and commits at settlement with the bot’s chips', () => {
+  const { lobby, guest, send, view } = createLobby()
+  try {
+    for (const name of ['host', 'player', 'watcher', 'rival']) guest(name)
+    send('host', { type: 'room.create' })
+    const { code } = view()
+    const target = () => ({ code, lobbyVersion: view().lobbyVersion })
+    send('player', { type: 'room.enter', code, role: 'player' })
+    send('host', { type: 'room.add-bot', ...target() })
+    expect(send('watcher', { type: 'room.inspect', code })).toMatchObject({
+      result: { entry: { takeoverSeats: [{ seatId: 2, displayName: 'Bot 1' }] } },
+    })
+    for (const name of ['host', 'player']) send(name, { type: 'room.ready', ...target(), ready: true })
+    expect(send('host', { type: 'room.start', ...target() }).ok).toBe(true)
+    const reserve = { type: 'room.takeover', code, seatId: 2 } as const
+    expect(send('watcher', reserve).ok).toBe(true)
+    expect(view('watcher')).toMatchObject({ stage: 'playing', self: { role: 'spectator' }, takeovers: [{ seatId: 2, isMine: true }] })
+    expect(view().takeovers).toEqual([{ seatId: 2, isMine: false }])
+    expect(send('rival', reserve)).toMatchObject({ ok: false, code: 'takeover-pending' })
+    expect(send('watcher', { type: 'room.enter', code, role: 'player' })).toMatchObject({ ok: false, code: 'seat-reserved' })
+    expect(send('watcher', { type: 'room.cancel-takeover', code }).ok).toBe(true)
+    expect(send('rival', reserve).ok).toBe(true)
+    lobby.disconnect('rival')
+    expect(send('watcher', reserve).ok).toBe(true)
+
+    const fold = { type: 'table.act', code, handId: 1, action: { kind: 'fold' } } as const
+    expect(send('host', { ...fold, turnId: 1 }).ok).toBe(true)
+    expect(send('player', { ...fold, turnId: 2 }).ok).toBe(true)
+    expect(view('watcher')).toMatchObject({
+      stage: 'between-hands', self: { role: 'player', seatId: 2, holeCards: null, legalActions: [] }, takeovers: [],
+      table: { players: [{ stack: 1_000 }, { stack: 995 }, { displayName: 'Bot 1', stack: 1_005 }] },
+    })
+    expect(send('watcher', { type: 'room.leave', code, expectedRole: 'spectator' })).toMatchObject({ ok: false, code: 'seat-changed' })
+    expect(send('watcher', { type: 'table.deal-next', code, handId: 1 }).ok).toBe(true)
+    expect(view('watcher')).toMatchObject({ stage: 'playing', self: { role: 'player', seatId: 2, holeCards: expect.any(Array) } })
   } finally {
     lobby.dispose()
   }

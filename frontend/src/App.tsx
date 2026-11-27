@@ -64,7 +64,7 @@ export function App() {
 
   function leaveRoom() {
     if (!room) return
-    void command({ type: 'room.leave', code: room.code }).then((left) => { if (left) navigate('/', true) })
+    void command({ type: 'room.leave', code: room.code, expectedRole: room.self.role }).then((left) => { if (left) navigate('/', true) })
   }
 
   return (
@@ -95,6 +95,7 @@ export function App() {
         <RoomEntryScreen
           key={route.code} code={route.code} online={online} disabled={disabled} onInspect={inspectRoom}
           onEnter={(role) => void command({ type: 'room.enter', code: route.code, role })}
+          onTakeover={(seatId) => void command({ type: 'room.takeover', code: route.code, seatId })}
         />
       ) : (
         <HomeScreen

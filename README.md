@@ -16,15 +16,21 @@ At showdown, the best eligible five-card hand wins each pot. Tied hands split it
 
 Chips carry over from hand to hand. A player who finishes a hand with zero chips loses their seat and can keep watching. There are no rebuys. The last player still in the match wins. If only bots remain and several still have chips, the session ends with the final hand’s payouts visible. Between hands, any remaining human player can deal when the group is ready.
 
-If you lose your connection, reopen the room in the same browser within 60 seconds to reclaim your seat. The table waits if your turn comes up or the group is ready to deal again. If you leave or your seat expires during a hand, the game checks when it can and folds when you face a bet. All-in hands can still win. After the hand, any chips you have left go out of play. If everyone withdraws before the match is decided, it ends without a winner.
+If you lose your connection, reopen the room in the same browser within 60 seconds to reclaim your seat. The table waits if your turn comes up or the group is ready to deal again. During that window, a seated player can propose replacing you with a bot. Every connected seated player must agree, and a reconnect, rejection, or change to the connected players cancels the vote. If approved, the bot can finish the current hand with the same cards, chips, and bets. You can return to watch or request an available bot seat like any other guest.
+
+If you leave or your seat expires without a replacement during a hand, the game checks when it can and folds when you face a bet. All-in hands can still win. After the hand, any chips you have left go out of play. If everyone withdraws before the match is decided, it ends without a winner.
 
 ## Watch a table
 
-Use the room link or code and choose **Watch**. You can follow the live board, chip stacks, bets, pots, and results. You see players’ private cards only when the game reveals them to the whole table. Once play starts, new guests can watch, and a reconnecting player can return to their reserved seat during the reconnect window.
+Use the room link or code and choose **Watch**. You can follow the live board, chip stacks, bets, pots, and results. You see players’ private cards only when the game reveals them to the whole table.
 
-## Planned features
+An unseated guest can take over an available bot from the invite screen or while watching. During a hand, the guest can reserve a seat. The bot finishes the hand and the guest takes its place for the next deal if the bot has chips and the match continues. The guest inherits the seat’s stack and position and gets private cards starting with the next hand. Players who bust stay out of that match.
 
-Taking over a bot’s seat and joining an in-progress match as a new player are planned for later. See [PLAN.md](PLAN.md) for the architecture and release checklist.
+## Join after the first deal
+
+If a seat is open, a guest who hasn’t held a seat in the match can join with the starting stack the group agreed on. Fresh seats stay open until the first bust-out or the deal for hand 4, whichever comes first. During a hand, choose **Reserve open seat**. The reservation commits after payouts if fresh seats are still open. If the window closes, you can keep watching.
+
+Humans, bots, seats held for reconnect, and pending reservations for open seats count toward the eight-seat limit. Your stack enters the match when you take the seat, and the table records it under **Late arrivals**. You get cards and participate in the normal blind rotation on the next deal. Bot takeovers stay available later in the match whenever an eligible bot seat is open. See [PLAN.md](PLAN.md) for the architecture and release checklist.
 
 ## Local development
 
@@ -53,7 +59,7 @@ npx playwright install chromium
 npm run test:e2e
 ```
 
-Playwright starts both modes and checks the health endpoint, WebSocket upgrade, a two-player match, a bot table with a spectator, a three-way all-in with a side pot, and an eight-seat table with a ninth guest watching. The browser cases also check keyboard play, card labels, payouts, and mobile and desktop layouts. The runner needs Chromium and free localhost ports 3000, 3001, and 5173.
+Playwright starts both modes and checks the health endpoint, WebSocket upgrade, a two-player match, bot play and takeovers, late seating, a three-way all-in with a side pot, and an eight-seat table with a ninth guest watching. The browser cases also check keyboard play, card labels, payouts, and mobile and desktop layouts. The runner needs Chromium and free localhost ports 3000, 3001, and 5173.
 
 To smoke-test the production build behind a local HTTPS proxy, run the following command with OpenSSL installed and ports 3001 and 3443 free. The test generates a temporary self-signed certificate for the loopback proxy. It verifies that the app upgrades to `wss:` and that independent browsers can open a direct HTTPS invite.
 
