@@ -6,6 +6,7 @@ import { useState, type FormEvent } from 'react'
 
 import { BotReplacementControls, BotTakeoverControls } from './BotSeatControls'
 import { RoomInvite } from './RoomInvite'
+import { roomSeatName } from './roomSeatName'
 
 const chips = new Intl.NumberFormat()
 
@@ -73,12 +74,12 @@ export function LobbyScreen({ room, disabled, onCommand, onLeave }: {
             {room.seats.map((seat) => (
               <li key={seat.seatId}>
                 <span className="seat-name">
-                  <strong>{seat.displayName}</strong>
+                  <strong>{roomSeatName(room, seat)}</strong>
                   {seat.seatId === ownSeatId && <span className="muted"> (you)</span>}
                   {seat.host && <span className="muted"> · Host</span>}
                 </span>
                 {seat.kind === 'bot' ? (
-                  isHost ? <button type="button" className="text-button" disabled={disabled} aria-label={`Remove ${seat.displayName}`}
+                  isHost ? <button type="button" className="text-button" disabled={disabled} aria-label={`Remove ${roomSeatName(room, seat)}`}
                     onClick={() => onCommand({ type: 'room.remove-bot', ...lobbyTarget, seatId: seat.seatId })}>Remove</button>
                     : <span className="muted">Bot · Ready</span>
                 ) : <span className="muted">{seat.connected ? (seat.ready ? 'Ready' : 'Not ready') : 'Disconnected'}</span>}

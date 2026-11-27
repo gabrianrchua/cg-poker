@@ -6,6 +6,7 @@ import { useRef, type FormEvent } from 'react'
 import { BotReplacementControls, BotTakeoverControls } from './BotSeatControls'
 import { LateSeatControls } from './LateSeatControls'
 import { RoomInvite } from './RoomInvite'
+import { roomSeatName } from './roomSeatName'
 
 const chips = new Intl.NumberFormat()
 const suits = { clubs: '♣', diamonds: '♦', hearts: '♥', spades: '♠' } as const
@@ -149,10 +150,14 @@ export function TableScreen({ room, online, disabled, onCommand, onLeave }: {
   const own = self.role === 'player' ? self : null
   const acting = turn !== null && own?.seatId === turn.seatId
   const { buttonSeatId, smallBlindSeatId, bigBlindSeatId } = table.positions
-  const name = (seatId: number) => table.players.find((player) => player.seatId === seatId)?.displayName ?? `Seat ${seatId + 1}`
   const awaitingTurn = turn && table.players.find((player) => player.seatId === turn.seatId && player.reconnectUntil !== null)
   const awaitingDeal = room.stage === 'between-hands' && !room.canDealNext
   const seats = new Map(room.seats.filter((seat) => seat.nextHandStack === null).map((seat) => [seat.seatId, seat]))
+
+  function participantName(seatId: number) {
+    const player = table.players.find((player) => player.seatId === seatId)
+    return player ? roomSeatName(room, player) : `Seat ${seatId + 1}`
+  }
 
   function act(action: BettingAction) {
     if (!turn || !acting || disabled) return
@@ -176,7 +181,7 @@ export function TableScreen({ room, online, disabled, onCommand, onLeave }: {
       {room.stage === 'finished' && (
         <section className="panel notice" aria-labelledby="match-result-heading">
           <h2 id="match-result-heading">Match complete</h2>
-          <p role="status">{room.outcome.kind === 'winner' ? `${room.outcome.displayName} wins the match!` : matchEndMessages[room.outcome.kind]}</p>
+          <p role="status">{room.outcome.kind === 'winner' ? `${roomSeatName(room, room.outcome)} wins the match!` : matchEndMessages[room.outcome.kind]}</p>
         </section>
       )}
       <section className="panel board-panel" aria-labelledby="board-heading">
@@ -192,14 +197,14 @@ export function TableScreen({ room, online, disabled, onCommand, onLeave }: {
           <span className="muted">{room.spectatorCount} {room.spectatorCount === 1 ? 'spectator' : 'spectators'}{own ? '' : ' · You’re watching'}</span>
         </div>
         {online && (
-          <p ref={turnStatus} role="status" tabIndex={-1}>{awaitingTurn ? `Waiting for ${awaitingTurn.displayName} to reconnect`
-            : turn ? (acting ? 'Your turn' : `${name(turn.seatId)} to act`) : 'Hand complete'}</p>
+          <p ref={turnStatus} role="status" tabIndex={-1}>{awaitingTurn ? `Waiting for ${roomSeatName(room, awaitingTurn)} to reconnect`
+            : turn ? (acting ? 'Your turn' : `${participantName(turn.seatId)} to act`) : 'Hand complete'}</p>
         )}
         {table.lastAction && (
-          <p className="muted">{table.lastAction.displayName} {actionSummary(table.lastAction)}{table.lastAction.automatic ? ' automatically' : ''}.</p>
+          <p className="muted">{roomSeatName(room, table.lastAction)} {actionSummary(table.lastAction)}{table.lastAction.automatic ? ' automatically' : ''}.</p>
         )}
       </section>
-      {room.stage !== 'playing' && <HandResult table={room.table} name={name} />}
+      {room.stage !== 'playing' && <HandResult table={room.table} name={participantName} />}
       <BotReplacementControls room={room} disabled={disabled} onCommand={onCommand} />
       <LateSeatControls room={room} disabled={disabled} onCommand={onCommand} />
       <BotTakeoverControls room={room} disabled={disabled} onCommand={onCommand} />
@@ -228,7 +233,7 @@ export function TableScreen({ room, online, disabled, onCommand, onLeave }: {
           {table.players.map((player) => (
             <li key={player.seatId} className={player.seatId === turn?.seatId ? 'acting-seat' : undefined}>
               <div className="table-meta">
-                <strong>{seats.get(player.seatId)?.displayName ?? player.displayName}{player.seatId === own?.seatId && !player.exitReason && <span className="muted"> (you)</span>}</strong>
+                <strong>{roomSeatName(room, seats.get(player.seatId) ?? player)}{player.seatId === own?.seatId && !player.exitReason && <span className="muted"> (you)</span>}</strong>
                 <strong>{chips.format(player.stack)} chips</strong>
               </div>
               <div className="seat-status muted">
@@ -250,7 +255,7 @@ export function TableScreen({ room, online, disabled, onCommand, onLeave }: {
           {room.seats.map(({ seatId, displayName, nextHandStack }) => nextHandStack !== null && (
             <li key={`new-${seatId}`}>
               <div className="table-meta">
-                <strong>{displayName}{seatId === own?.seatId && <span className="muted"> (you)</span>}</strong>
+                <strong>{roomSeatName(room, { seatId, displayName })}{seatId === own?.seatId && <span className="muted"> (you)</span>}</strong>
                 <strong>{chips.format(nextHandStack)} chips</strong>
               </div>
               {room.stage === 'between-hands' && <span className="seat-status muted">Joins next hand</span>}

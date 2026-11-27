@@ -381,6 +381,57 @@ test('players replace a disconnected seat and a guest takes it over at the next 
   await expect(privateHand.getByRole('img', { name: cardName })).toHaveCount(2)
 })
 
+test('replacement votes identify two players named Sam by seat', async ({ openGuest }) => {
+  const [host, first, second, voter] = await Promise.all([openGuest(), openGuest(), openGuest(), openGuest()] as const)
+  const invite = await openRoom(host, 'Lee')
+  await enterFromInvite(first, invite, 'Sam', 'player')
+  await enterFromInvite(second, invite, 'Sam', 'player')
+  await enterFromInvite(voter, invite, 'Jess', 'player')
+
+  const roster = host.getByRole('region', { name: 'Players 4/8' })
+  await expect(roster.getByText('Sam (Seat 2)', { exact: true })).toBeVisible()
+  await expect(roster.getByText('Sam (Seat 3)', { exact: true })).toBeVisible()
+  await Promise.all([first.goto('about:blank'), second.goto('about:blank')])
+
+  const vote = (page: Page) => page.getByRole('region', { name: 'Replace a disconnected player' })
+  await expect(vote(host).getByRole('button', { name: 'Replace Sam (Seat 2) with a bot' })).toBeEnabled()
+  await vote(host).getByRole('button', { name: 'Replace Sam (Seat 3) with a bot' }).click()
+  await expect(vote(voter).getByRole('status')).toHaveText('Replace Sam (Seat 3) with a bot? 1 of 2 players approved.')
+  await vote(voter).getByRole('button', { name: 'Approve replacement' }).click()
+  await expect(roster.getByRole('listitem').filter({ hasText: 'Bot 1' })).toBeVisible()
+  await expect(roster.getByRole('listitem').filter({ hasText: 'Sam' })).toContainText('Disconnected')
+
+  await second.goto(invite)
+  await expect(second.getByText('You’re watching this room.')).toBeVisible()
+})
+
+test('payouts identify two players named Sam by seat', async ({ openGuest }) => {
+  const [host, player, watcher] = await Promise.all([openGuest(), openGuest(), openGuest()] as const)
+  const invite = await openRoom(host, 'Sam')
+  await enterFromInvite(player, invite, 'Sam', 'player')
+  await enterFromInvite(watcher, invite, 'Alex', 'watcher')
+  const players = [host, player]
+  await readyAll(players)
+  await host.getByRole('button', { name: 'Deal first hand' }).click()
+
+  const roster = watcher.getByRole('region', { name: 'Players', exact: true })
+  await expect(roster.getByText('Sam (Seat 1)', { exact: true })).toBeVisible()
+  await expect(roster.getByText('Sam (Seat 2)', { exact: true })).toBeVisible()
+  const payouts = watcher.getByRole('list', { name: 'Payouts' })
+  const winners = new Set<number>()
+  for (const handId of [1, 2]) {
+    const actor = await actingGuest(players)
+    const winner = actor === host ? player : host
+    const seatNumber = players.indexOf(winner) + 1
+    winners.add(seatNumber)
+    await actor.getByRole('button', { name: 'Fold', exact: true }).click()
+    await expect(payouts).toContainText(`Sam (Seat ${seatNumber}) receives 10`)
+    await expect(watcher.getByText(`5 uncalled chips returned to Sam (Seat ${seatNumber}).`, { exact: true })).toBeVisible()
+    if (handId === 1) await winner.getByRole('button', { name: 'Deal next hand' }).click()
+  }
+  expect(winners).toEqual(new Set([1, 2]))
+})
+
 test('a guest reserves an open seat from an invite and gets chips after payouts', async ({ openGuest }) => {
   const [host, other, newcomer] = await Promise.all([openGuest(), openGuest(), openGuest()] as const)
   const invite = await openRoom(host, 'Sam')

@@ -1,5 +1,7 @@
 import type { LobbyCommandInput, RoomSnapshot } from '@cg-poker/shared'
 
+import { roomSeatName } from './roomSeatName'
+
 type ControlProps = {
   room: RoomSnapshot
   disabled: boolean
@@ -57,7 +59,7 @@ export function BotReplacementControls({ room, disabled, onCommand }: ControlPro
       <h2 id="bot-replacement-heading">Replace a disconnected player</h2>
       {replacement ? (
         <>
-          <p role="status">Replace {target?.displayName ?? 'the disconnected player'} with a bot? {replacement.approvalCount} of {replacement.requiredApprovals} players approved.</p>
+          <p role="status">Replace {target ? roomSeatName(room, target) : `Seat ${replacement.targetSeatId + 1}`} with a bot? {replacement.approvalCount} of {replacement.requiredApprovals} players approved.</p>
           {canReject && (
             <div className="actions">
               {replacement.voter === 'eligible' && (
@@ -78,7 +80,7 @@ export function BotReplacementControls({ room, disabled, onCommand }: ControlPro
             {disconnected.map(({ seatId, displayName, reconnectUntil }) => reconnectUntil !== null && (
               <button key={seatId} type="button" className="secondary" disabled={disabled} onClick={() => onCommand({
                 type: 'room.propose-replacement', code: room.code, seatId, reconnectUntil,
-              })}>Replace {displayName} with a bot</button>
+              })}>Replace {roomSeatName(room, { seatId, displayName })} with a bot</button>
             ))}
           </div>
         </>
