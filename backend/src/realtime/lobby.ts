@@ -10,11 +10,16 @@ import type { Server } from 'socket.io'
 import type { Card } from '../game-engine/index.js'
 import { LobbyService } from '../room-service/service.js'
 
+const PUBLIC_DIRECTORY = 'lobby:directory'
+
 export function registerLobby(io: Server<ClientToServerEvents, ServerToClientEvents>, dealDeck?: () => readonly Card[]): void {
   let sequence = 0
   const publicRooms = new Map<string, PublicRoom>()
   const lobby = new LobbyService((connectionId, snapshot) => {
-    io.sockets.sockets.get(connectionId)?.emit('room.snapshot', { sequence: ++sequence, room: snapshot })
+    const socket = io.sockets.sockets.get(connectionId)
+    if (!socket) return
+    if (snapshot && socket.rooms.has(PUBLIC_DIRECTORY)) void socket.leave(PUBLIC_DIRECTORY)
+    socket.emit('room.snapshot', { sequence: ++sequence, room: snapshot })
   }, {
     dealDeck,
     onPublicRoomChange(code, summary) {
@@ -23,7 +28,7 @@ export function registerLobby(io: Server<ClientToServerEvents, ServerToClientEve
         publicRooms.set(code, summary)
       } else if (!publicRooms.delete(code)) return
 
-      io.emit('lobby.rooms', [...publicRooms.values()])
+      io.to(PUBLIC_DIRECTORY).emit('lobby.rooms', [...publicRooms.values()])
     },
   })
 
@@ -32,7 +37,17 @@ export function registerLobby(io: Server<ClientToServerEvents, ServerToClientEve
     const { guest, previousConnectionId } = lobby.connect(socket.id, auth.data?.reconnectCredential)
     if (previousConnectionId) io.sockets.sockets.get(previousConnectionId)?.disconnect()
     socket.emit('session.state', guest)
-    socket.emit('lobby.rooms', [...publicRooms.values()])
+
+    socket.on('lobby.subscribe', (acknowledge) => {
+      if (typeof acknowledge !== 'function') return
+      if (lobby.isInRoom(socket.id)) {
+        acknowledge(null)
+        return
+      }
+      void socket.join(PUBLIC_DIRECTORY)
+      acknowledge([...publicRooms.values()])
+    })
+    socket.on('lobby.unsubscribe', () => { void socket.leave(PUBLIC_DIRECTORY) })
 
     socket.on('command', (input, acknowledge) => {
       if (typeof acknowledge !== 'function') return

@@ -83,4 +83,5 @@ All eight Playwright tests passed across dev and production, and all four passed
 
 - [x] **Compute shared table state once per update.** Count connected spectators and build the public table projection once before sending snapshots. Attach private cards, legal actions, and reservation details per recipient. Verify that adding spectators does not trigger a spectator recount for each viewer and that each viewer sees only their permitted data.
 - [ ] **Limit public directory updates to lobby browsers.** Subscribe while the directory is visible and send a fresh listing on entry. Verify that a seated player stops receiving directory updates and sees the current list on returning home.
+  - Implemented. Socket.IO tests verify subscription, delivery, and a fresh list after leaving. Browser verification is pending for returning to the home screen.
 - [ ] **Distinguish players with identical display names.** Include stable seat numbers alongside duplicate names in replacement votes and payouts. Verify that two players named Sam can be identified individually in both flows.

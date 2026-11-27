@@ -202,6 +202,8 @@ export type LobbyAcknowledgement = z.infer<typeof LobbyAcknowledgementSchema>
 
 export interface ClientToServerEvents {
   command: (command: LobbyCommand, acknowledge: (response: LobbyAcknowledgement) => void) => void
+  'lobby.subscribe': (acknowledge: (rooms: PublicRoom[] | null) => void) => void
+  'lobby.unsubscribe': () => void
 }
 
 export interface ServerToClientEvents {

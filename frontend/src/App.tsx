@@ -9,11 +9,11 @@ import { RoomEntryScreen } from './screens/RoomEntryScreen'
 import { TableScreen } from './screens/TableScreen'
 
 export function App() {
-  const { status, guest, room, publicRooms, send } = useLobbyConnection()
   const [path, setPath] = useState(window.location.pathname)
+  const route = readRoute(path)
+  const { status, guest, room, publicRooms, send } = useLobbyConnection(route.kind === 'home')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const route = readRoute(path)
   const online = status === 'online'
   const disabled = !online || busy
   const currentCode = room?.code

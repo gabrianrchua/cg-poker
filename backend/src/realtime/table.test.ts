@@ -68,15 +68,19 @@ async function connect(server: HttpServer, credential?: string) {
     return packets
   }
 
-  async function command(input: LobbyCommandInput | Record<string, unknown>, commandId = randomUUID()) {
+  async function emitWithAck(event: 'command' | 'lobby.subscribe', ...args: unknown[]) {
     const id = ++lastAck
     const prefix = `43${id}`
-    const payload = JSON.stringify(['command', { ...input, commandId }])
+    const payload = JSON.stringify([event, ...args])
     expect(await request(server, 'POST', sid, `42${id}${payload}`)).toBe('ok')
     let acknowledgement: string | undefined
     while (!acknowledgement) acknowledgement = (await poll()).find((packet) => packet.startsWith(prefix + '['))
     const [reply] = JSON.parse(acknowledgement.slice(prefix.length)) as [unknown]
-    return LobbyAcknowledgementSchema.parse(reply)
+    return reply
+  }
+
+  async function command(input: LobbyCommandInput | Record<string, unknown>, commandId = randomUUID()) {
+    return LobbyAcknowledgementSchema.parse(await emitWithAck('command', { ...input, commandId }))
   }
 
   expect(await request(server, 'POST', sid, `40${JSON.stringify(credential ? { reconnectCredential: credential } : {})}`)).toBe('ok')
@@ -84,14 +88,22 @@ async function connect(server: HttpServer, credential?: string) {
   expect(handshake.some((packet) => packet.startsWith('40'))).toBe(true)
   let session = handshake.find((packet) => packet.startsWith('42["session.state",'))
   while (!session) session = (await poll()).find((packet) => packet.startsWith('42["session.state",'))
-  while (!publicRooms) await poll()
   const [, guest] = JSON.parse(session.slice(2)) as [string, unknown]
   expect(guest !== null).toBe(credential !== undefined)
   return {
     poll,
     command,
     publicRooms() {
-      return publicRooms!
+      return publicRooms
+    },
+    async subscribe() {
+      const rooms = await emitWithAck('lobby.subscribe')
+      if (rooms === null) return null
+      publicRooms = PublicRoomsSchema.parse(rooms)
+      return publicRooms
+    },
+    async unsubscribe() {
+      expect(await request(server, 'POST', sid, '42["lobby.unsubscribe"]')).toBe('ok')
     },
     async disconnect() {
       expect(await request(server, 'POST', sid, '41')).toBe('ok')
@@ -180,7 +192,7 @@ test('the public lobby updates live, respects host visibility, and removes compl
     expect(await host!.command({ type: 'room.create' })).toMatchObject({ ok: true })
     const { code, visibility } = host!.view()
     expect(visibility).toBe('private')
-    expect((await connect(server.http)).publicRooms()).toEqual([])
+    expect(await observer!.subscribe()).toEqual([])
     const join = { type: 'room.enter', code, role: 'player' } as const
     expect(await player!.command({ ...join, publicOnly: true })).toMatchObject({ ok: false, code: 'not-found' })
     expect(await player!.command(join)).toMatchObject({ ok: true })
@@ -191,7 +203,8 @@ test('the public lobby updates live, respects host visibility, and removes compl
     const waiting = { code, hostName: 'Sam', stage: 'waiting', playerCount: 2, openSeatCount: 6, takeoverSeatCount: 0 }
     await observer!.poll()
     expect(observer!.publicRooms()).toEqual([waiting])
-    expect((await connect(server.http)).publicRooms()).toEqual([waiting])
+    const lobbyViewer = await connect(server.http)
+    expect(await lobbyViewer.subscribe()).toEqual([waiting])
     const watch = { type: 'room.enter', code, role: 'spectator', publicOnly: true } as const
     expect(await watcher!.command(watch)).toMatchObject({ ok: true })
     expect(watcher!.view().self).toEqual({ role: 'spectator' })
@@ -212,16 +225,58 @@ test('the public lobby updates live, respects host visibility, and removes compl
     await observer!.poll()
     expect(await observer!.command({ ...join, publicOnly: true })).toMatchObject({ ok: true })
     expect(observer!.view()).toMatchObject({ self: { role: 'spectator' }, lateSeating: { status: 'reserved' } })
-    expect(observer!.publicRooms()).toEqual([{ ...waiting, stage: 'playing', playerCount: 3, openSeatCount: 5 }])
+    await lobbyViewer.poll()
+    expect(lobbyViewer.publicRooms()).toEqual([{ ...waiting, stage: 'playing', playerCount: 3, openSeatCount: 5 }])
     expect(await observer!.command({ type: 'room.cancel-late-seat', code })).toMatchObject({ ok: true })
 
     await watcher!.poll()
     await act(players, watcher!, { kind: 'fold' })
-    expect(watcher!.publicRooms()).toEqual([{ ...waiting, stage: 'between-hands' }])
+    await lobbyViewer.poll()
+    expect(lobbyViewer.publicRooms()).toEqual([{ ...waiting, stage: 'between-hands' }])
     expect(await player!.command({ type: 'room.leave', code })).toMatchObject({ ok: true })
     await watcher!.poll()
     expect(watcher!.view().stage).toBe('finished')
-    expect(watcher!.publicRooms()).toEqual([])
+    await lobbyViewer.poll()
+    expect(lobbyViewer.publicRooms()).toEqual([])
+  } finally {
+    await server.close()
+  }
+})
+
+test('the directory stops updates after joining or unsubscribing and sends a fresh list on return', async () => {
+  const server = wireServer()
+  try {
+    const host = await connect(server.http)
+    await bootstrap(host, 'Sam')
+    expect(await host.command({ type: 'room.create', visibility: 'public' })).toMatchObject({ ok: true })
+    const { code } = host.view()
+    const player = await connect(server.http)
+    await bootstrap(player, 'Lee')
+    expect(player.publicRooms()).toBeUndefined()
+
+    const initial = { code, hostName: 'Sam', stage: 'waiting', playerCount: 1, openSeatCount: 7, takeoverSeatCount: 0 }
+    expect(await player.subscribe()).toEqual([initial])
+    expect(await player.command({ type: 'room.enter', code, role: 'player', publicOnly: true })).toMatchObject({ ok: true })
+    expect(player.view().self).toMatchObject({ role: 'player' })
+    expect(await player.subscribe()).toBeNull()
+    const addBot = async () => {
+      await host.poll()
+      expect(await host.command({ type: 'room.add-bot', code, lobbyVersion: host.view().lobbyVersion })).toMatchObject({ ok: true })
+    }
+    await addBot()
+    await player.poll()
+    expect(player.publicRooms()).toEqual([initial])
+
+    expect(await player.command({ type: 'room.leave', code, expectedRole: 'player' })).toMatchObject({ ok: true })
+    expect(player.publicRooms()).toEqual([initial])
+    const withBot = { ...initial, playerCount: 2, openSeatCount: 6, takeoverSeatCount: 1 }
+    expect(await player.subscribe()).toEqual([withBot])
+
+    await player.unsubscribe()
+    await addBot()
+    expect(await player.command({ type: 'room.inspect', code })).toMatchObject({ ok: true })
+    expect(player.publicRooms()).toEqual([withBot])
+    expect(await player.subscribe()).toEqual([{ ...initial, playerCount: 3, openSeatCount: 5, takeoverSeatCount: 2 }])
   } finally {
     await server.close()
   }

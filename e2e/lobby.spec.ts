@@ -127,6 +127,11 @@ test('guests can join or watch a public room from the live home list', async ({ 
   await listing(watcher).getByRole('button', { name: 'Watch' }).click()
   await expect(watcher).toHaveURL(invite)
   await expect(watcher.getByText('You’re watching this room.')).toBeVisible()
+
+  player.once('dialog', (dialog) => dialog.accept())
+  await player.getByRole('button', { name: 'Leave room' }).click()
+  await expect(player).toHaveURL(new URL('/', invite).href)
+  await expect(listing(player)).toContainText('1/8 seats taken or reserved')
 })
 
 test('an invite refreshes after another guest joins the last open seat', async ({ openGuest }) => {

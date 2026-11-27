@@ -42,12 +42,13 @@ type ConnectionStatus = 'connecting' | 'online' | 'reconnecting' | 'disconnected
 type CommandResult = Extract<LobbyAcknowledgement, { ok: true }>['result']
 type LobbySocket = Socket<ServerToClientEvents, ClientToServerEvents>
 
-export function useLobbyConnection() {
+export function useLobbyConnection(onHomeRoute: boolean) {
   const socketRef = useRef<LobbySocket | null>(null)
   const [status, setStatus] = useState<ConnectionStatus>('connecting')
   const [guest, setGuest] = useState<GuestIdentity | null>(null)
   const [room, setRoom] = useState<RoomSnapshot | null>(null)
   const [publicRooms, setPublicRooms] = useState<PublicRoom[] | null>(null)
+  const showDirectory = onHomeRoute && room === null
 
   useEffect(() => {
     const socket: LobbySocket = io({ autoConnect: false, auth: { reconnectCredential: readCredential() } })
@@ -75,11 +76,6 @@ export function useLobbyConnection() {
       setRoom(update.data.room)
     })
 
-    socket.on('lobby.rooms', (value) => {
-      const rooms = PublicRoomsSchema.safeParse(value)
-      if (rooms.success) setPublicRooms(rooms.data)
-    })
-
     function handleConnectionLoss() {
       lastSequence = 0
       setPublicRooms(null)
@@ -96,6 +92,36 @@ export function useLobbyConnection() {
       socketRef.current = null
     }
   }, [])
+
+  useEffect(() => {
+    const socket = socketRef.current
+    if (!showDirectory || status !== 'online' || !socket?.connected) return
+
+    let cancelled = false
+    let hasInitialList = false
+    function applyRooms(value: unknown) {
+      const rooms = PublicRoomsSchema.safeParse(value)
+      if (rooms.success) setPublicRooms(rooms.data)
+    }
+    function receiveUpdate(value: PublicRoom[]) {
+      // A returning visitor starts with the list acknowledged for this subscription.
+      if (hasInitialList) applyRooms(value)
+    }
+
+    socket.on('lobby.rooms', receiveUpdate)
+    socket.emit('lobby.subscribe', (rooms) => {
+      if (cancelled || rooms === null) return
+      hasInitialList = true
+      applyRooms(rooms)
+    })
+
+    return () => {
+      cancelled = true
+      socket.off('lobby.rooms', receiveUpdate)
+      if (socket.connected) socket.emit('lobby.unsubscribe')
+      setPublicRooms(null)
+    }
+  }, [showDirectory, status])
 
   const send = useCallback(async (input: LobbyCommandInput): Promise<CommandResult> => {
     const socket = socketRef.current

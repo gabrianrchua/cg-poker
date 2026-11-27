@@ -93,7 +93,7 @@ export function PublicRoomList({ rooms, disabled, needsName, onEnter }: {
     <section className="panel" aria-labelledby="public-rooms-heading">
       <h2 id="public-rooms-heading">Public rooms</h2>
       {!rooms?.length ? (
-        <p role="status" className="muted">{rooms ? 'No public rooms right now.' : 'Room list unavailable while connecting.'}</p>
+        <p role="status" className="muted">{rooms ? 'No public rooms right now.' : 'Waiting for the room list…'}</p>
       ) : (
         <>
           {needsName && <p>Enter a display name to join or watch.</p>}

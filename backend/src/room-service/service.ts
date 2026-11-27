@@ -117,6 +117,10 @@ export class LobbyService {
     if (room) this.#publish(room)
   }
 
+  isInRoom(connectionId: string): boolean {
+    return this.#connections.get(connectionId)?.room !== undefined
+  }
+
   command(connectionId: string, command: LobbyCommand): LobbyAcknowledgement {
     let guest = this.#connections.get(connectionId)
     if (!guest) {
