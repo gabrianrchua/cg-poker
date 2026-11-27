@@ -78,7 +78,7 @@ For a physical second-device check, run `HOST=0.0.0.0 npm start` after building.
 With Docker and Docker Compose v2 or newer, build and start CG Poker on this machine.
 
 ```sh
-./local/build-and-deploy.sh
+./deploy/build-and-deploy.sh
 ```
 
 Open `http://localhost:3000`, or use the Docker host’s address on another device. Set `APP_PORT=3001` before the command to use a different host port. The container serves the frontend, Socket.IO, and `/api/health` on the same port.
@@ -86,7 +86,7 @@ Open `http://localhost:3000`, or use the Docker host’s address on another devi
 To build the image locally and deploy it to a Linux Docker host over SSH, pass the SSH destination. The remote account needs Docker and Compose access. The script builds for the remote host’s architecture, transfers the image, and starts it from `~/cg-poker` on that host. To change the published port, set `APP_PORT` in `~/cg-poker/.env` on the remote host before deploying.
 
 ```sh
-./local/build-and-deploy.sh user@ssh-host
+./deploy/build-and-deploy.sh user@ssh-host
 ```
 
 Each deploy replaces the single container and clears active rooms and matches, which are stored in memory. The script waits for the container to become healthy and prints recent logs if startup fails. For public access, put the service behind an HTTPS reverse proxy that forwards WebSocket upgrades.

@@ -7,4 +7,3 @@ test-results/
 .env
 .env.*
 .DS_Store
-local/
