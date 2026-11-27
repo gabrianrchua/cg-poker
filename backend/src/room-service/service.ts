@@ -2,7 +2,6 @@ import { randomBytes, randomInt, randomUUID } from 'node:crypto'
 
 import {
   DEFAULT_MATCH_SETTINGS,
-  MIN_PLAYERS,
   ROOM_CODE_ALPHABET,
   ROOM_CODE_LENGTH,
   type BettingAction,
@@ -10,6 +9,7 @@ import {
   type GuestIdentity,
   type LobbyAcknowledgement,
   type LobbyCommand,
+  type MatchSettings,
   type PublicRoom,
   type RoomSnapshot,
   type RoomVisibility,
@@ -235,42 +235,47 @@ export class LobbyService {
     if (command.lobbyVersion !== room.lobbyVersion) {
       return rejected('stale-lobby', 'The seats or settings changed. Review the lobby and try again.')
     }
-    if (command.type === 'room.ready') {
-      if (seat.ready !== command.ready) {
+    const hostOnly = command.type !== 'room.ready' || command.settings !== undefined
+    if (hostOnly && findHost(room) !== seat) return rejected('host-required', 'Only the host can do that.')
+    switch (command.type) {
+      case 'room.ready': {
+        const settingsChanged = command.settings !== undefined && this.#updateSettings(room, command.settings)
+        if (seat.ready === command.ready && !settingsChanged) return updated
         seat.ready = command.ready
-        this.#publish(room)
+        break
       }
-      return updated
-    }
-
-    if (findHost(room) !== seat) return rejected('host-required', 'Only the host can do that.')
-    if (command.type === 'room.settings') {
-      const { startingStack, smallBlind, bigBlind } = command.settings
-      if (room.settings.startingStack !== startingStack
-        || room.settings.smallBlind !== smallBlind || room.settings.bigBlind !== bigBlind) {
-        room.settings = command.settings
-        this.#resetReady(room)
-        this.#publish(room)
-      }
-      return updated
-    }
-
-    if (command.type === 'room.add-bot' || command.type === 'room.remove-bot') {
-      if (command.type === 'room.add-bot') {
+      case 'room.settings':
+        if (!this.#updateSettings(room, command.settings)) return updated
+        break
+      case 'room.add-bot': {
         const seatId = freeSeatId(room)
         if (seatId === undefined) return rejected('room-full', 'All eight seats are taken.')
         room.seats.push(newBotSeat(room, seatId))
-      } else {
+        room.lobbyVersion++
+        break
+      }
+      case 'room.remove-bot': {
         const bot = room.seats.find((seat) => seat.kind === 'bot' && seat.seatId === command.seatId)
         if (!bot) return rejected('bot-not-found', 'There is no bot in that seat.')
         this.#removeSeat(room, bot)
+        room.lobbyVersion++
+        break
       }
-      this.#resetReady(room)
-      this.#publish(room)
-      return updated
     }
+    this.#publish(room)
+    return updated
+  }
 
-    if (!canStart(room, guest)) return rejected('not-ready', 'Fill at least two seats and make sure every human player is connected and ready.')
+  #updateSettings(room: Room, settings: MatchSettings): boolean {
+    const { startingStack, smallBlind, bigBlind } = settings
+    if (room.settings.startingStack === startingStack && room.settings.smallBlind === smallBlind
+        && room.settings.bigBlind === bigBlind) return false
+    room.settings = settings
+    room.lobbyVersion++
+    return true
+  }
+
+  #startMatch(room: Room): void {
     room.match = {
       initialChips: room.seats.length * room.settings.startingStack,
       exits: [],
@@ -287,8 +292,6 @@ export class LobbyService {
       outcome: null,
     }
     this.#finishHand(room, room.match)
-    this.#publish(room)
-    return updated
   }
 
   #dealNext(room: Room, handId: number): LobbyAcknowledgement {
@@ -501,7 +504,7 @@ export class LobbyService {
     guest.room = room
     room.replacement = null
     if (room.match) room.match.seatedGuests.add(guest)
-    else this.#resetReady(room)
+    else room.lobbyVersion++
   }
 
   #requestTakeover(guest: Guest, code: string, seatId: number): LobbyAcknowledgement {
@@ -589,7 +592,7 @@ export class LobbyService {
     this.#scheduleGuestExpiry(target.guest, IDLE_ROOM_MS)
 
     const match = room.match
-    if (!match) this.#resetReady(room)
+    if (!match) room.lobbyVersion++
     else if (!match.hand.settlement) {
       const participants = new Map(match.hand.participants)
       participants.set(bot.seatId, { kind: bot.kind, displayName: bot.displayName })
@@ -618,7 +621,7 @@ export class LobbyService {
       if (!match) {
         this.#removeSeat(room, seat)
         if (!findHost(room)) room.seats.length = 0
-        this.#resetReady(room)
+        room.lobbyVersion++
       } else if (match.outcome) {
         this.#removeSeat(room, seat)
       } else if (match.hand.settlement) {
@@ -684,12 +687,8 @@ export class LobbyService {
     this.#credentials.delete(guest.reconnectCredential)
   }
 
-  #resetReady(room: Room): void {
-    room.lobbyVersion++
-    for (const seat of room.seats) if (seat.kind === 'human') seat.ready = false
-  }
-
   #publish(room: Room): void {
+    if (canStart(room)) this.#startMatch(room)
     if (room.match) assertChipSupply(room.match)
     room.revision++
     const recipients = seatedGuests(room).filter((guest) => guest.connectionId !== undefined)

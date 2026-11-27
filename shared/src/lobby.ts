@@ -65,7 +65,9 @@ export const LobbyCommandSchema = z.discriminatedUnion('type', [
   }),
   z.strictObject({ commandId, type: z.literal('room.leave'), ...roomTarget, expectedRole: z.enum(['player', 'spectator']).optional() }),
   z.strictObject({ commandId, type: z.literal('room.settings'), ...lobbyTarget, settings: MatchSettingsSchema }),
-  z.strictObject({ commandId, type: z.literal('room.ready'), ...lobbyTarget, ready: z.boolean() }),
+  z.strictObject({
+    commandId, type: z.literal('room.ready'), ...lobbyTarget, ready: z.boolean(), settings: MatchSettingsSchema.optional(),
+  }).refine(({ ready, settings }) => ready || settings === undefined),
   z.strictObject({ commandId, type: z.literal('room.add-bot'), ...lobbyTarget }),
   z.strictObject({ commandId, type: z.literal('room.remove-bot'), ...lobbyTarget, seatId: SeatIdSchema }),
   z.strictObject({ commandId, type: z.literal('room.takeover'), ...roomTarget, seatId: SeatIdSchema }),
@@ -73,7 +75,6 @@ export const LobbyCommandSchema = z.discriminatedUnion('type', [
   z.strictObject({ commandId, type: z.literal('room.cancel-late-seat'), ...roomTarget }),
   z.strictObject({ commandId, type: z.literal('room.propose-replacement'), ...roomTarget, seatId: SeatIdSchema, reconnectUntil: HandSequenceSchema }),
   z.strictObject({ commandId, type: z.literal('room.vote-replacement'), ...roomTarget, proposalId: z.uuid(), vote: z.enum(['approve', 'reject']) }),
-  z.strictObject({ commandId, type: z.literal('room.start'), ...lobbyTarget }),
   z.strictObject({
     commandId, type: z.literal('table.act'), ...roomTarget,
     handId: HandSequenceSchema, turnId: HandSequenceSchema, action: BettingActionSchema,
@@ -87,6 +88,7 @@ export type LobbyCommandInput = WithoutCommandId<LobbyCommand>
 
 const stage = z.enum(['waiting', 'playing', 'between-hands', 'finished'])
 const namedSeat = z.strictObject({ seatId: SeatIdSchema, displayName: DisplayNameSchema })
+const playerSeat = namedSeat.extend({ kind: z.enum(['human', 'bot']) })
 const lateSeating = z.strictObject({
   status: z.enum(['open', 'full', 'closed', 'ineligible', 'reserved']),
   startingStack: chipCount.min(2),
@@ -109,6 +111,7 @@ export const RoomEntrySchema = z.strictObject({
   code: RoomCodeSchema,
   stage,
   playerCount: seatCount,
+  seats: z.array(playerSeat).max(MAX_PLAYERS),
   takeoverSeats: z.array(namedSeat).max(MAX_PLAYERS),
   lateSeating,
 })
@@ -119,10 +122,7 @@ const snapshotFields = {
   revision: version,
   lobbyVersion: version,
   settings: MatchSettingsSchema,
-  seats: z.array(z.strictObject({
-    seatId: SeatIdSchema,
-    displayName: DisplayNameSchema,
-    kind: z.enum(['human', 'bot']),
+  seats: z.array(playerSeat.extend({
     host: z.boolean(),
     connected: z.boolean(),
     ready: z.boolean(),
@@ -152,7 +152,7 @@ const waitingRoom = z.strictObject({
   stage: z.literal('waiting'),
   self: z.discriminatedUnion('role', [
     spectatorSelf,
-    z.strictObject({ role: z.literal('player'), seatId: SeatIdSchema, canStart: z.boolean() }),
+    z.strictObject({ role: z.literal('player'), seatId: SeatIdSchema }),
   ]),
 })
 
@@ -182,7 +182,7 @@ const ackResult = z.discriminatedUnion('kind', [
 
 export const CommandErrorCodeSchema = z.enum([
   'invalid-command', 'guest-required', 'not-found', 'already-in-room', 'not-in-room',
-  'room-full', 'seating-closed', 'player-required', 'host-required', 'stale-lobby', 'not-ready',
+  'room-full', 'seating-closed', 'player-required', 'host-required', 'stale-lobby',
   'bot-not-found',
   'late-seat-ineligible', 'seat-reserved',
   'takeover-unavailable', 'takeover-pending', 'replacement-unavailable', 'replacement-active', 'replacement-stale', 'seat-changed',

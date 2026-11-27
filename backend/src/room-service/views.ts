@@ -2,8 +2,8 @@ import { MAX_PLAYERS, type PublicRoom, type RoomEntry, type RoomSnapshot, type S
 
 import { getLegalActions } from '../game-engine/index.js'
 import {
-  canDealNext, canStart, findHost, findReservation, freeSeatId, lateSeatingOpen, retiredChips, roomStage,
-  seatDisplayName, totalChips, type BotSeat, type Guest, type HumanSeat, type Room, type RoomMatch, type SeatReservation,
+  canDealNext, findHost, findReservation, freeSeatId, lateSeatingOpen, retiredChips, roomStage,
+  seatDisplayName, totalChips, type BotSeat, type Guest, type HumanSeat, type Room, type RoomMatch, type Seat, type SeatReservation,
 } from './model.js'
 
 function lateSeatAvailability(room: Room): RoomEntry['lateSeating'] {
@@ -34,6 +34,10 @@ function availableBots(room: Room) {
   return room.seats.filter((seat): seat is BotSeat => seat.kind === 'bot' && !room.reservations.has(seat.seatId))
 }
 
+function isSeatedPlayer(seat: Seat): boolean {
+  return seat.kind === 'bot' || seat.withdrawal === null
+}
+
 export function projectPublicRoom(room: Room): PublicRoom | undefined {
   if (room.visibility !== 'public') return undefined
   const host = findHost(room)
@@ -57,6 +61,9 @@ export function projectRoomEntry(room: Room, guest: Guest): RoomEntry {
     code: room.code,
     stage,
     playerCount: occupiedSeatCount(room),
+    seats: room.seats.filter(isSeatedPlayer).map((seat) => ({
+      seatId: seat.seatId, displayName: seatDisplayName(seat), kind: seat.kind,
+    })).sort((left, right) => left.seatId - right.seatId),
     lateSeating: projectLateSeating(lateSeatAvailability(room), findReservation(room, guest)?.[1].kind, room.match?.seatedGuests.has(guest)),
     takeoverSeats: stage === 'finished' || room.match?.eliminatedGuests.has(guest) ? []
       : availableBots(room).map((seat) => ({ seatId: seat.seatId, displayName: seat.displayName })),
@@ -64,7 +71,7 @@ export function projectRoomEntry(room: Room, guest: Guest): RoomEntry {
 }
 
 export function prepareRoomSnapshot(room: Room, spectatorCount: number): (guest: Guest) => RoomSnapshot {
-  const seated = room.seats.filter((seat) => seat.kind === 'bot' || !seat.withdrawal)
+  const seated = room.seats.filter(isSeatedPlayer)
   const host = findHost(room)
   const { match, replacement } = room
   const seatsByGuest = new Map<Guest, HumanSeat>()
@@ -126,14 +133,13 @@ export function prepareRoomSnapshot(room: Room, spectatorCount: number): (guest:
 
   const spectator = { role: 'spectator' } as const
   if (!match) {
-    const readyToStart = host !== undefined && canStart(room, host.guest)
     return (guest) => {
       const seat = seatsByGuest.get(guest)
       return {
         ...common,
         ...projectRecipient(guest, seat),
         stage: 'waiting',
-        self: seat ? { role: 'player', seatId: seat.seatId, canStart: seat === host && readyToStart } : spectator,
+        self: seat ? { role: 'player', seatId: seat.seatId } : spectator,
       }
     }
   }

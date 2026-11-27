@@ -159,13 +159,9 @@ async function seatRoom(players: readonly Client[], watcher: Client) {
 async function startRoom(players: readonly Client[], watcher: Client, code: string, settings?: MatchSettings) {
   const [host, ...guests] = players
   await host!.poll()
-  if (settings) {
-    expect(await host!.command({ type: 'room.settings', code, lobbyVersion: host!.view().lobbyVersion, settings }))
-      .toMatchObject({ ok: true })
-  }
   const target = { code, lobbyVersion: host!.view().lobbyVersion }
-  for (const player of players) expect((await player.command({ type: 'room.ready', ...target, ready: true })).ok).toBe(true)
-  expect((await host!.command({ type: 'room.start', ...target })).ok).toBe(true)
+  for (const player of guests) expect((await player.command({ type: 'room.ready', ...target, ready: true })).ok).toBe(true)
+  expect((await host!.command({ type: 'room.ready', ...target, ready: true, settings })).ok).toBe(true)
   for (const client of [...guests, watcher]) await client.poll()
 }
 
@@ -440,7 +436,6 @@ test('a timed bot action reaches the host and spectator through the live table s
     expect(await host!.command({ type: 'room.add-bot', code, lobbyVersion: host!.view().lobbyVersion })).toMatchObject({ ok: true })
     const target = { code, lobbyVersion: host!.view().lobbyVersion }
     expect(await host!.command({ type: 'room.ready', ...target, ready: true })).toMatchObject({ ok: true })
-    expect(await host!.command({ type: 'room.start', ...target })).toMatchObject({ ok: true })
     await watcher.poll()
 
     const first = watcher.view()

@@ -115,10 +115,10 @@ export function lateSeatingOpen(match: RoomMatch): boolean {
   return !match.outcome && match.hand.handId <= LAST_LATE_SEATING_HAND && !match.exits.some(({ retiredChips }) => retiredChips === 0)
 }
 
-export function canStart(room: Room, guest: Guest): boolean {
+export function canStart(room: Room): boolean {
   return room.match === undefined
-    && findHost(room)?.guest === guest
     && room.seats.length >= MIN_PLAYERS
+    && findHost(room) !== undefined
     && room.seats.every((seat) => seat.kind === 'bot' || (seat.ready && seat.guest.connectionId !== undefined))
 }
 

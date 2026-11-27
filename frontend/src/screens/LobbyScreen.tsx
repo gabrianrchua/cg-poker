@@ -10,10 +10,12 @@ import { roomSeatName } from './roomSeatName'
 
 const chips = new Intl.NumberFormat()
 
-function SettingsForm({ settings, disabled, onSave }: {
+const settingsFormId = 'match-settings-form'
+
+function SettingsForm({ settings, disabled, onSubmit }: {
   settings: MatchSettings
   disabled: boolean
-  onSave: (settings: MatchSettings) => void
+  onSubmit: (settings: MatchSettings, ready: boolean) => void
 }) {
   const [error, setError] = useState<string | null>(null)
 
@@ -30,11 +32,12 @@ function SettingsForm({ settings, disabled, onSave }: {
       return
     }
     setError(null)
-    onSave(parsed.data)
+    const { submitter } = event.nativeEvent as SubmitEvent
+    onSubmit(parsed.data, submitter?.getAttribute('value') === 'ready')
   }
 
   return (
-    <form className="form" onSubmit={save}>
+    <form id={settingsFormId} className="form" onSubmit={save}>
       <div className="settings-fields">
         <label>Starting stack<input name="startingStack" type="number" min={2} max={MAX_STARTING_STACK} required defaultValue={settings.startingStack} disabled={disabled} /></label>
         <label>Small blind<input name="smallBlind" type="number" min={1} max={MAX_STARTING_STACK} required defaultValue={settings.smallBlind} disabled={disabled} /></label>
@@ -55,7 +58,6 @@ export function LobbyScreen({ room, disabled, onCommand, onLeave }: {
   const ownSeatId = room.self.role === 'player' ? room.self.seatId : null
   const ownSeat = room.seats.find((seat) => seat.seatId === ownSeatId)
   const isHost = ownSeat?.host === true
-  const canStart = room.self.role === 'player' && room.self.canStart
   const { startingStack, smallBlind, bigBlind } = room.settings
   const lobbyTarget = { code: room.code, lobbyVersion: room.lobbyVersion }
 
@@ -102,7 +104,9 @@ export function LobbyScreen({ room, disabled, onCommand, onLeave }: {
             <SettingsForm
               key={`${startingStack}:${smallBlind}:${bigBlind}`}
               settings={room.settings} disabled={disabled}
-              onSave={(settings) => onCommand({ type: 'room.settings', ...lobbyTarget, settings })}
+              onSubmit={(settings, ready) => onCommand(ready
+                ? { type: 'room.ready', ...lobbyTarget, ready: true, settings }
+                : { type: 'room.settings', ...lobbyTarget, settings })}
             />
           )}
         </section>
@@ -114,12 +118,15 @@ export function LobbyScreen({ room, disabled, onCommand, onLeave }: {
           <>
             <p>{room.seats.length < MIN_PLAYERS
               ? 'Invite another player or add a bot to start.'
-              : 'Each human player must confirm the current settings before the host can deal.'}</p>
+              : 'The first hand starts automatically once every human player is connected and ready.'}</p>
             <div className="actions">
-              <button type="button" disabled={disabled} onClick={() => onCommand({ type: 'room.ready', ...lobbyTarget, ready: !ownSeat.ready })}>
-                {ownSeat.ready ? 'Mark not ready' : 'Confirm settings and ready up'}
-              </button>
-              {isHost && <button type="button" className="secondary" disabled={disabled || !canStart} onClick={() => onCommand({ type: 'room.start', ...lobbyTarget })}>Deal first hand</button>}
+              {isHost && !ownSeat.ready ? (
+                <button type="submit" form={settingsFormId} value="ready" disabled={disabled}>Confirm settings and ready up</button>
+              ) : (
+                <button type="button" disabled={disabled} onClick={() => onCommand({ type: 'room.ready', ...lobbyTarget, ready: !ownSeat.ready })}>
+                  {ownSeat.ready ? 'Mark not ready' : 'Confirm settings and ready up'}
+                </button>
+              )}
             </div>
           </>
         )}

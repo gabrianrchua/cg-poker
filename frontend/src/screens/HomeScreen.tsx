@@ -29,7 +29,7 @@ export function GuestNameForm({ disabled, onSubmit }: {
         id="guest-name" name="displayName" autoComplete="nickname" required maxLength={MAX_DISPLAY_NAME_LENGTH}
         disabled={disabled} onChange={(event) => event.currentTarget.setCustomValidity('')}
       />
-      <button type="submit" disabled={disabled}>Continue as guest</button>
+      <button type="submit" disabled={disabled}>Continue</button>
     </form>
   )
 }
@@ -83,10 +83,9 @@ const stageLabels: Record<PublicRoom['stage'], string> = {
   'between-hands': 'Between hands',
 }
 
-export function PublicRoomList({ rooms, disabled, needsName, onEnter }: {
+export function PublicRoomList({ rooms, disabled, onEnter }: {
   rooms: PublicRoom[] | null
   disabled: boolean
-  needsName: boolean
   onEnter: (code: string, role: 'player' | 'spectator') => void
 }) {
   return (
@@ -95,29 +94,26 @@ export function PublicRoomList({ rooms, disabled, needsName, onEnter }: {
       {!rooms?.length ? (
         <p role="status" className="muted">{rooms ? 'No public rooms right now.' : 'Waiting for the room list…'}</p>
       ) : (
-        <>
-          {needsName && <p>Enter a display name to join or watch.</p>}
-          <ul className="table-list">
-            {rooms.map(({ code, hostName, stage, playerCount, openSeatCount, takeoverSeatCount }) => (
-              <li key={code}>
-                <div className="table-meta">
-                  <strong>{hostName}’s table</strong>
-                  <span className="room-code">{code}</span>
-                </div>
-                <p className="muted">{stageLabels[stage]} · {playerCount}/{MAX_PLAYERS} seats taken or reserved</p>
-                {takeoverSeatCount > 0 && <p className="muted">{takeoverSeatCount === 1 ? 'A bot seat is' : `${takeoverSeatCount} bot seats are`} available for takeover</p>}
-                <div className="actions">
-                  {openSeatCount > 0 && (
-                    <button type="button" disabled={disabled} onClick={() => onEnter(code, 'player')}>
-                      {stage === 'playing' ? 'Reserve seat' : 'Join'}
-                    </button>
-                  )}
-                  <button type="button" className="secondary" disabled={disabled} onClick={() => onEnter(code, 'spectator')}>Watch</button>
-                </div>
-              </li>
-            ))}
-          </ul>
-        </>
+        <ul className="table-list">
+          {rooms.map(({ code, hostName, stage, playerCount, openSeatCount, takeoverSeatCount }) => (
+            <li key={code}>
+              <div className="table-meta">
+                <strong>{hostName}’s table</strong>
+                <span className="room-code">{code}</span>
+              </div>
+              <p className="muted">{stageLabels[stage]} · {playerCount}/{MAX_PLAYERS} seats taken or reserved</p>
+              {takeoverSeatCount > 0 && <p className="muted">{takeoverSeatCount === 1 ? 'A bot seat is' : `${takeoverSeatCount} bot seats are`} available for takeover</p>}
+              <div className="actions">
+                {openSeatCount > 0 && (
+                  <button type="button" disabled={disabled} onClick={() => onEnter(code, 'player')}>
+                    {stage === 'playing' ? 'Reserve seat' : 'Join'}
+                  </button>
+                )}
+                <button type="button" className="secondary" disabled={disabled} onClick={() => onEnter(code, 'spectator')}>Watch</button>
+              </div>
+            </li>
+          ))}
+        </ul>
       )}
     </section>
   )

@@ -60,8 +60,6 @@ export function App() {
     return result.entry
   }, [send])
 
-  const title = room ? (room.stage === 'waiting' ? 'Waiting room' : 'Poker table') : 'CG Poker'
-
   function leaveRoom() {
     if (!room) return
     void command({ type: 'room.leave', code: room.code, expectedRole: room.self.role }).then((left) => { if (left) navigate('/', true) })
@@ -70,7 +68,8 @@ export function App() {
   return (
     <main className="shell">
       {room && <p className="brand">CG Poker</p>}
-      <h1>{title}</h1>
+      {!room && <h1>CG Poker</h1>}
+      {room?.stage === 'waiting' && <h1>Waiting room</h1>}
       {!room && route.kind === 'home' && <p className="intro">Play no-limit Texas Hold’em with friends or bots using virtual chips.</p>}
       {!online && (
         <p role="status" className="notice">{status === 'connecting'
@@ -100,17 +99,17 @@ export function App() {
           onClearError={() => setError(null)}
         />
       ) : (
-        <HomeScreen
-          displayName={guest.displayName} disabled={disabled}
-          onCreate={(visibility) => void command({ type: 'room.create', visibility })}
-          onOpenRoom={(code) => navigate(roomPath(code))}
-        />
-      )}
-      {!room && route.kind === 'home' && (
-        <PublicRoomList
-          rooms={publicRooms} disabled={disabled || !guest} needsName={!guest}
-          onEnter={(code, role) => void command({ type: 'room.enter', code, role, publicOnly: true })}
-        />
+        <>
+          <HomeScreen
+            displayName={guest.displayName} disabled={disabled}
+            onCreate={(visibility) => void command({ type: 'room.create', visibility })}
+            onOpenRoom={(code) => navigate(roomPath(code))}
+          />
+          <PublicRoomList
+            rooms={publicRooms} disabled={disabled}
+            onEnter={(code, role) => void command({ type: 'room.enter', code, role, publicOnly: true })}
+          />
+        </>
       )}
     </main>
   )

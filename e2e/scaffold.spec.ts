@@ -26,7 +26,7 @@ test('serves the homepage and health check and upgrades the app connection to We
 
   await expect.poll(() => upgradedURL?.protocol).toBe(baseURL?.startsWith('https:') ? 'wss:' : 'ws:')
   await page.getByLabel('Display name').fill('Connection check')
-  await page.getByRole('button', { name: 'Continue as guest' }).click()
+  await page.getByRole('button', { name: 'Continue', exact: true }).click()
   await expect(page.getByRole('heading', { name: 'Create a room' })).toBeVisible()
   await expect.poll(() => joinedOverWebSocket).toBe(true)
 })

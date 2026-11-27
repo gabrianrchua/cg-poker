@@ -2,6 +2,7 @@ import { MAX_PLAYERS, type RoomEntry } from '@cg-poker/shared'
 import { useEffect, useState } from 'react'
 
 import { LateSeatDetails } from './LateSeatControls'
+import { roomSeatName } from './roomSeatName'
 
 type Lookup = { entry: RoomEntry } | { error: string }
 
@@ -58,6 +59,16 @@ export function RoomEntryScreen({ code, online, disabled, commandError, onInspec
       {entry && (
         <>
           <p>{entry.playerCount} of {MAX_PLAYERS} seats {waiting ? 'filled' : 'taken or reserved'}.</p>
+          {entry.seats.length > 0 && (
+            <ul className="seat-list" role="list" aria-label="Players">
+              {entry.seats.map((seat) => (
+                <li key={seat.seatId}>
+                  <strong>{roomSeatName(entry, seat)}</strong>
+                  {seat.kind === 'bot' && <span className="muted">Bot</span>}
+                </li>
+              ))}
+            </ul>
+          )}
           {waiting && full && entry.takeoverSeats.length === 0 && <p>All seats are taken. You can still watch.</p>}
           {entry.lateSeating && <LateSeatDetails seating={entry.lateSeating} playing={playing} />}
         </>

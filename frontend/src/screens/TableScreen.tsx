@@ -186,7 +186,7 @@ export function TableScreen({ room, online, disabled, onCommand, onLeave }: {
       )}
       <section className="panel board-panel" aria-labelledby="board-heading">
         <div className="table-meta">
-          <h2 id="board-heading">Hand {table.handId} <span className="muted">· {streets[table.street]}</span></h2>
+          <h1 id="board-heading">Hand {table.handId} <span className="muted">· {streets[table.street]}</span></h1>
           <span className="muted">Blinds {chips.format(settings.smallBlind)} / {chips.format(settings.bigBlind)}</span>
         </div>
         <div aria-label="Community cards" role="group">

@@ -48,7 +48,7 @@ export function useLobbyConnection(onHomeRoute: boolean) {
   const [guest, setGuest] = useState<GuestIdentity | null>(null)
   const [room, setRoom] = useState<RoomSnapshot | null>(null)
   const [publicRooms, setPublicRooms] = useState<PublicRoom[] | null>(null)
-  const showDirectory = onHomeRoute && room === null
+  const showDirectory = onHomeRoute && guest !== null && room === null
 
   useEffect(() => {
     const socket: LobbySocket = io({ autoConnect: false, auth: { reconnectCredential: readCredential() } })
