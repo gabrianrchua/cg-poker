@@ -169,7 +169,7 @@ export function LobbyScreen({ room, online, disabled, onCommand, onLeave }: {
                 <button type="submit" form={settingsFormId} value="ready" disabled={disabled}>Confirm settings and ready up</button>
               ) : (
                 <button type="button" disabled={disabled} onClick={() => onCommand({ type: 'room.ready', ...lobbyTarget, ready: !ownSeat.ready })}>
-                  {ownSeat.ready ? 'Mark not ready' : 'Confirm settings and ready up'}
+                  {ownSeat.ready ? 'Mark not ready' : 'Ready up'}
                 </button>
               )}
             </div>

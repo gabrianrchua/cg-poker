@@ -15,7 +15,8 @@ const test = base.extend<{ openGuest: (options?: BrowserContextOptions) => Promi
   },
 })
 
-const ready = 'Confirm settings and ready up'
+const hostReady = 'Confirm settings and ready up'
+const playerReady = 'Ready up'
 const cardName = /^(?:[2-9]|Ten|Jack|Queen|King|Ace) of (?:clubs|diamonds|hearts|spades)$/u
 const categoryName = /^(?:High card|One pair|Two pair|Three of a kind|Straight|Flush|Full house|Four of a kind|Straight flush)$/u
 const roomUrl = /\/room\/[23456789ABCDEFGHJKLMNPQRSTUVWXYZ]{6}$/u
@@ -59,9 +60,9 @@ async function expectNoHorizontalScroll(page: Page) {
 }
 
 async function readyAll(players: readonly Page[]) {
-  await Promise.all(players.map(async (player) => {
+  await Promise.all(players.map(async (player, index) => {
     await expect(player.getByRole('heading', { name: `Players ${players.length}/8` })).toBeVisible()
-    await player.getByRole('button', { name: ready }).click()
+    await player.getByRole('button', { name: index === 0 ? hostReady : playerReady, exact: true }).click()
   }))
 }
 
@@ -114,7 +115,7 @@ test('guests can join or watch a public room from the live home list', async ({ 
   await expect(player.getByRole('region', { name: 'Public rooms' })).toHaveCount(0)
   await expect(player.getByRole('button', { name: 'Create room' })).toHaveCount(0)
   await expect(player.getByRole('button', { name: 'Open room' })).toHaveCount(0)
-  await host.getByRole('button', { name: ready }).click()
+  await host.getByRole('button', { name: hostReady, exact: true }).click()
   await expect(host.getByRole('button', { name: 'Mark not ready' })).toBeVisible()
   await continueAs(player, 'Lee')
   await expect(listing(player)).toContainText('Sam’s table')
@@ -423,7 +424,7 @@ test('a host can fill a seat with a bot and play a hand while a guest watches', 
   await expect(watcher.getByRole('listitem').filter({ hasText: 'Bot 1' })).toContainText('Ready')
   await expect(watcher.getByRole('button', { name: 'Add bot' })).toHaveCount(0)
   await removeBot.click()
-  await host.getByRole('button', { name: ready }).click()
+  await host.getByRole('button', { name: hostReady, exact: true }).click()
   await expect(host.getByRole('button', { name: 'Mark not ready' })).toBeVisible()
   await addBot.click()
 
@@ -593,15 +594,16 @@ test('two players deal again and finish the match while a third browser watches'
   await expect(watcher.getByText('You’re watching this room.')).toBeVisible()
   await expect(watcher.getByText('1 spectator')).toBeVisible()
   await expect(watcher.getByRole('listitem')).toHaveCount(2)
-  await expect(watcher.getByRole('button', { name: 'Confirm settings and ready up' })).toHaveCount(0)
+  await expect(watcher.getByRole('button', { name: /ready up$/iu })).toHaveCount(0)
   await expectNoHorizontalScroll(watcher)
 
   await player.reload()
   await expect(player.getByRole('listitem').filter({ hasText: 'Lee' })).toContainText('(you)')
-  await player.getByRole('button', { name: ready }).click()
+  await expect(player.getByRole('button', { name: hostReady, exact: true })).toHaveCount(0)
+  await player.getByRole('button', { name: playerReady, exact: true }).click()
   await expect(host.getByRole('listitem').filter({ hasText: 'Lee' }).getByText('Ready', { exact: true })).toBeVisible()
 
-  const confirm = host.getByRole('button', { name: ready })
+  const confirm = host.getByRole('button', { name: hostReady, exact: true })
   const matchSettings = (page: Page) => page.getByRole('region', { name: 'Match settings' })
   const stackField = host.getByLabel('Starting stack', { exact: true })
   const smallBlindField = host.getByLabel('Small blind', { exact: true })
