@@ -3,6 +3,7 @@ import { useCallback, useEffect, useState } from 'react'
 
 import { useLobbyConnection } from './realtime/useLobbyConnection'
 import { readRoute, roomPath } from './routes'
+import { HandRankHelp } from './screens/HandRankHelp'
 import { GuestNameForm, HomeScreen, PublicRoomList } from './screens/HomeScreen'
 import { LobbyScreen } from './screens/LobbyScreen'
 import { RoomEntryScreen } from './screens/RoomEntryScreen'
@@ -67,8 +68,10 @@ export function App() {
 
   return (
     <main className="shell">
-      {room && <p className="brand">CG Poker</p>}
-      {!room && <h1>CG Poker</h1>}
+      <header className="app-header">
+        {room ? <p className="brand">CG Poker</p> : <h1>CG Poker</h1>}
+        <HandRankHelp />
+      </header>
       {room?.stage === 'waiting' && <h1>Waiting room</h1>}
       {!room && route.kind === 'home' && <p className="intro">Play no-limit Texas Hold’em with friends or bots using virtual chips.</p>}
       {!online && (

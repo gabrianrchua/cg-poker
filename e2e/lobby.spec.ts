@@ -228,7 +228,9 @@ test('the table stays visible during reconnection and restores current play', as
   expect(await board.evaluateAll((cards) => cards.map((card) => card.getAttribute('aria-label')))).toEqual(communityCards)
   await expect(hand).toHaveCount(0)
   await expect(check).toBeDisabled()
-  await expect(host.getByRole('main').locator('button:enabled')).toHaveCount(0)
+  const enabledButtons = host.getByRole('button').and(host.locator('button:enabled'))
+  await expect(enabledButtons).toHaveCount(1)
+  await expect(enabledButtons).toHaveAccessibleName('Poker hand rankings')
   await expect(player.getByText('Waiting for Sam to reconnect')).toBeVisible()
 
   await watcher.goto(invite)
@@ -290,12 +292,39 @@ test('taking control in another tab clears the old private view', async ({ openG
 test('keyboard focus returns to the turn status across two betting turns', async ({ openGuest }) => {
   const [host, player] = await Promise.all([openGuest(), openGuest()] as const)
   await startFlopOnHostTurn(host, player)
+  await host.setViewportSize({ width: 320, height: 640 })
   await host.reload()
 
   const turnStatus = host.getByRole('region', { name: /^Hand 1 · /u }).getByRole('status')
   const fold = host.getByRole('button', { name: 'Fold', exact: true })
   const check = host.getByRole('button', { name: 'Check', exact: true })
   await expect(turnStatus).toHaveText('Your turn')
+  await host.keyboard.press('Tab')
+  const help = host.getByRole('button', { name: 'Poker hand rankings' })
+  await expect(help).toBeFocused()
+  await host.keyboard.press('Enter')
+  const rankings = host.getByRole('dialog', { name: 'Poker hand rankings' })
+  await expect(rankings.getByRole('button', { name: 'Close' })).toBeFocused()
+  const hands = rankings.getByRole('listitem')
+  await expect(hands).toHaveCount(9)
+  await expect(hands.first()).toContainText('Straight flush')
+  await expect(hands.first()).toContainText('royal flush')
+  await expect(hands.last()).toContainText('High card')
+  await expect(rankings.getByRole('group', { name: / example$/u })).toHaveCount(9)
+  await expect(rankings.getByRole('img')).toHaveCount(45)
+  const pair = rankings.getByRole('group', { name: 'One pair example' })
+  const nineOfClubs = pair.getByRole('img', { name: '9 of clubs', exact: true })
+  const nineOfDiamonds = pair.getByRole('img', { name: '9 of diamonds', exact: true })
+  await expect(nineOfClubs).toHaveAccessibleDescription('Defines the rank')
+  await expect(nineOfClubs).toHaveCSS('border-top-color', 'rgb(18, 101, 79)')
+  await expect(nineOfDiamonds).toHaveCSS('border-top-color', 'rgb(18, 101, 79)')
+  const kicker = pair.getByRole('img', { name: 'Ace of spades', exact: true })
+  await expect(kicker).toHaveAccessibleDescription('Kicker')
+  await expect(kicker).toHaveCSS('background-color', 'rgb(244, 246, 245)')
+  expect(await rankings.evaluate((dialog) => dialog.scrollWidth)).toBe(await rankings.evaluate((dialog) => dialog.clientWidth))
+  await host.keyboard.press('Escape')
+  await expect(rankings).toBeHidden()
+  await expect(help).toBeFocused()
   await host.keyboard.press('Tab')
   await expect(fold).toBeFocused()
   await host.keyboard.press('Tab')
@@ -338,6 +367,49 @@ test('keyboard focus returns to the turn status across two betting turns', async
   await expect(host.getByText('Sam bet 70.', { exact: true })).toBeVisible()
   await expect(turnStatus).toHaveText('Lee to act')
   await expect(turnStatus).toBeFocused()
+})
+
+test('only newly dealt cards animate and reduced motion skips the animation', async ({ openGuest }) => {
+  const [host, player] = await Promise.all([openGuest(), openGuest({ reducedMotion: 'reduce' })] as const)
+  for (const page of [host, player]) {
+    await page.addInitScript(() => {
+      const animate = Element.prototype.animate
+      Element.prototype.animate = function (keyframes, options) {
+        if (this.matches('.playing-card')) {
+          const { dataset } = document.documentElement
+          const key = this.closest('[aria-label="Community cards"]') ? 'boardDeals' : 'privateDeals'
+          dataset[key] = String(Number(dataset[key] ?? 0) + 1)
+        }
+        return animate.call(this, keyframes, options)
+      }
+    })
+  }
+
+  const invite = await openRoom(host, 'Sam')
+  await enterFromInvite(player, invite, 'Lee', 'player')
+  await readyAll([host, player])
+  const button = await actingGuest([host, player])
+  const bigBlind = button === host ? player : host
+  const check = { name: 'Check', exact: true }
+  const hostMotion = host.locator('html')
+  await expect(hostMotion).toHaveAttribute('data-private-deals', '2')
+  await button.getByRole('button', { name: 'Call 5', exact: true }).click()
+  await bigBlind.getByRole('button', check).click()
+
+  for (const [street, cards] of [['Flop', '3'], ['Turn', '4'], ['River', '5']] as const) {
+    await expect(host.getByRole('heading', { name: `Hand 1 · ${street}` })).toBeVisible()
+    await expect(hostMotion).toHaveAttribute('data-board-deals', cards)
+    await bigBlind.getByRole('button', check).click()
+    await button.getByRole('button', check).click()
+  }
+
+  await expect(host.getByRole('heading', { name: 'Hand result' })).toBeVisible()
+  await expect(hostMotion).toHaveAttribute('data-board-deals', '5')
+  await expect(hostMotion).toHaveAttribute('data-private-deals', '2')
+  await host.getByRole('button', { name: 'Deal next hand' }).click()
+  await expect(hostMotion).toHaveAttribute('data-private-deals', '4')
+  await expect(player.getByRole('heading', { name: 'Hand 2 · Preflop' })).toBeVisible()
+  await expect(player.locator('html[data-private-deals], html[data-board-deals]')).toHaveCount(0)
 })
 
 test('a host can fill a seat with a bot and play a hand while a guest watches', async ({ openGuest }) => {
@@ -493,6 +565,8 @@ test('two players deal again and finish the match while a third browser watches'
   const guestName = host.getByLabel('Display name')
   const continueButton = host.getByRole('button', { name: 'Continue', exact: true })
   await expect(guestName).toBeEnabled()
+  await host.keyboard.press('Tab')
+  await expect(host.getByRole('button', { name: 'Poker hand rankings' })).toBeFocused()
   await host.keyboard.press('Tab')
   await expect(guestName).toBeFocused()
   await host.keyboard.type('Sam')

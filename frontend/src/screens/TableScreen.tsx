@@ -1,47 +1,48 @@
 import type {
   BettingAction, Card, LegalAction, LobbyCommandInput, PlayingTable, RoomSnapshot, SettledTable,
 } from '@cg-poker/shared'
-import { useRef, useState, type FormEvent } from 'react'
+import { useLayoutEffect, useRef, useState, type FormEvent } from 'react'
 
+import { PlayingCard } from '../components/PlayingCard'
+import { handRanks } from '../handRanks'
 import { BotReplacementControls, BotTakeoverControls } from './BotSeatControls'
 import { LateSeatControls } from './LateSeatControls'
 import { RoomInvite } from './RoomInvite'
 import { roomSeatName } from './roomSeatName'
 
 const chips = new Intl.NumberFormat()
-const suits = { clubs: '♣', diamonds: '♦', hearts: '♥', spades: '♠' } as const
-const faceRanks: Partial<Record<Card['rank'], readonly [string, string]>> = {
-  10: ['10', 'Ten'], 11: ['J', 'Jack'], 12: ['Q', 'Queen'], 13: ['K', 'King'], 14: ['A', 'Ace'],
-}
 const streets = { preflop: 'Preflop', flop: 'Flop', turn: 'Turn', river: 'River' } as const
-const rankNames = {
-  'high-card': 'High card',
-  'one-pair': 'One pair',
-  'two-pair': 'Two pair',
-  'three-of-a-kind': 'Three of a kind',
-  straight: 'Straight',
-  flush: 'Flush',
-  'full-house': 'Full house',
-  'four-of-a-kind': 'Four of a kind',
-  'straight-flush': 'Straight flush',
-} as const
 const exitLabels = { busted: 'Out of chips', left: 'Withdrew', timeout: 'Reconnect window expired' } as const
 const matchEndMessages = { closed: 'The match ended without a winner.', 'bots-remaining': 'The session ended with only bots remaining.' } as const
 
-function CardRow({ cards, slots = cards.length }: { cards: readonly Card[]; slots?: number }) {
+function CardRow({ cards, slots = cards.length, animateDeal = false }: {
+  cards: readonly Card[]
+  slots?: number
+  animateDeal?: boolean
+}) {
+  const row = useRef<HTMLDivElement>(null)
+  const dealtCount = useRef(0)
+
+  useLayoutEffect(() => {
+    if (!animateDeal || cards.length <= dealtCount.current) return
+    const firstNewCard = dealtCount.current
+    dealtCount.current = cards.length
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return
+
+    for (let index = firstNewCard; index < cards.length; index++) {
+      row.current?.children[index]?.animate([
+        { opacity: 0, transform: 'translateY(5px)' },
+        { opacity: 1, transform: 'translateY(0)' },
+      ], { duration: 180, delay: 35 * (index - firstNewCard), easing: 'cubic-bezier(0.2, 0.75, 0.3, 1)', fill: 'backwards' })
+    }
+  }, [animateDeal, cards.length])
+
   return (
-    <div className="card-row">
+    <div className="card-row" ref={row}>
       {Array.from({ length: slots }, (_, index) => {
         const card = cards[index]
         if (!card) return <span key={index} className="playing-card empty-card" aria-hidden="true" />
-        const [face, name] = faceRanks[card.rank] ?? [String(card.rank), String(card.rank)]
-        const red = card.suit === 'diamonds' || card.suit === 'hearts'
-        return (
-          <span key={index} className={red ? 'playing-card red-card' : 'playing-card'} role="img" aria-label={`${name} of ${card.suit}`}>
-            <span aria-hidden="true">{face}</span>
-            <span aria-hidden="true">{suits[card.suit]}</span>
-          </span>
-        )
+        return <PlayingCard key={index} card={card} />
       })}
     </div>
   )
@@ -134,7 +135,7 @@ function HandResult({ table, name }: { table: SettledTable; name: (seatId: numbe
             <li key={seatId}>
               <strong>{name(seatId)}</strong>
               <CardRow cards={holeCards} />
-              <span className="muted">{rankNames[category]}</span>
+              <span className="muted">{handRanks[category].name}</span>
             </li>
           ))}
         </ul>
@@ -208,7 +209,7 @@ export function TableScreen({ room, online, disabled, onCommand, onLeave }: {
           <span className="muted">Blinds {chips.format(settings.smallBlind)} / {chips.format(settings.bigBlind)}</span>
         </div>
         <div aria-label="Community cards" role="group">
-          <CardRow cards={table.board} slots={5} />
+          <CardRow key={table.handId} cards={table.board} slots={5} animateDeal />
         </div>
         <div className="table-meta">
           {room.stage === 'playing' && <strong>Pot · {chips.format(room.table.committedChips)} chips</strong>}
@@ -240,9 +241,9 @@ export function TableScreen({ room, online, disabled, onCommand, onLeave }: {
         <section ref={privateHand} className="panel private-hand" aria-labelledby="private-hand-heading">
           <div className="private-hand-title">
             <h2 id="private-hand-heading">Your cards</h2>
-            {online && own.category && <span className="muted">{rankNames[own.category]}</span>}
+            {online && own.category && <span className="muted">{handRanks[own.category].name}</span>}
           </div>
-          <CardRow cards={online ? own.holeCards : []} slots={2} />
+          <CardRow key={table.handId} cards={online ? own.holeCards : []} slots={2} animateDeal />
           {turn && acting && (
             <BettingControls key={`${table.handId}:${turn.turnId}`} legalActions={own.legalActions} bigBlind={settings.bigBlind}
               disabled={disabled} onAction={act} />

@@ -121,6 +121,54 @@ input, select {
   padding: clamp(1rem, 5vw, 3rem);
 }
 
+.app-header, .hand-help-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+
+.hand-help-button {
+  width: 2.75rem;
+  flex-shrink: 0;
+  padding: 0;
+  border-radius: 50%;
+}
+
+.hand-help-dialog {
+  width: min(30rem, calc(100% - 2rem));
+  max-height: calc(100dvh - 2rem);
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 0.65rem;
+  color: var(--text);
+  background: var(--panel);
+}
+
+.hand-help-dialog::backdrop {
+  background: rgb(23 33 29 / 48%);
+}
+
+.hand-help-header {
+  position: sticky;
+  top: 0;
+  padding: 0.75rem 1rem;
+  border-bottom: 1px solid var(--border);
+  background: var(--panel);
+}
+
+.hand-help-dialog ol {
+  display: grid;
+  gap: 1rem;
+  margin: 0;
+  padding: 1rem 1rem 1rem 2.5rem;
+}
+
+.hand-help-legend {
+  margin: 0.75rem 1rem 0;
+  font-size: 0.875rem;
+}
+
 .brand, .intro, .muted {
   color: var(--muted);
 }
@@ -278,6 +326,28 @@ input, select {
 
 .red-card {
   color: var(--red);
+}
+
+.hand-example {
+  margin-top: 0.4rem;
+}
+
+.hand-example .playing-card {
+  min-width: 0;
+  width: clamp(1.75rem, 10vw, 2.6rem);
+  border-width: 2px;
+  font-size: clamp(0.95rem, 4vw, 1.2rem);
+}
+
+.hand-example .rank-card {
+  border-color: var(--accent);
+  background: var(--accent-subtle);
+}
+
+.hand-example .kicker-card {
+  border-color: var(--border);
+  background: var(--surface-muted);
+  color: var(--muted);
 }
 
 .empty-card {
