@@ -8,7 +8,7 @@ All chips are virtual and have no cash value. There are no deposits, purchases, 
 
 One person creates a room and chooses its visibility. **Private** is the default. Share the invite link or six-character room code to invite people to a private room. After choosing a display name, guests can see **Public** rooms on the home screen and join or watch directly from the list. Each room shows the host’s display name and seat availability. The host can change visibility from the room invite panel during the match. Finished matches leave the list.
 
-Before the first deal, the host can use **Add bot** to fill an open seat or remove a bot to free one. Bots start with the same chips as everyone else and are automatically ready. When the host clicks **Confirm settings and ready up**, the current starting stack and blinds are saved. Players stay ready through changes to seats or settings. The first hand is dealt automatically once there are at least two seats and all human players are connected and ready. The blinds stay the same for the match.
+Before the first deal, the host can use **Add bot** to fill an open seat or remove a bot to free one. Bots start with the same chips as everyone else and are automatically ready. The starting stack and blinds save after a brief pause in editing, and the other players see the updated settings. **Confirm settings and ready up** saves any valid edits immediately. Players stay ready through changes to seats or settings. The first hand is dealt automatically once there are at least two seats and all human players are connected and ready. The blinds stay the same for the match.
 
 ## Play a hand
 

@@ -1,6 +1,6 @@
 import { MAX_PLAYERS, type PublicRoom, type RoomEntry, type RoomSnapshot, type SettledTable } from '@cg-poker/shared'
 
-import { getLegalActions } from '../game-engine/index.js'
+import { getLegalActions, rankBestHand } from '../game-engine/index.js'
 import {
   canDealNext, findHost, findReservation, freeSeatId, lateSeatingOpen, retiredChips, roomStage,
   seatDisplayName, totalChips, type BotSeat, type Guest, type HumanSeat, type Room, type RoomMatch, type Seat, type SeatReservation,
@@ -153,11 +153,12 @@ export function prepareRoomSnapshot(room: Room, spectatorCount: number): (guest:
       role: 'player' as const,
       seatId: own.seatId,
       holeCards: own.holeCards,
+      category: hand.state.board.length >= 3 ? rankBestHand([...own.holeCards, ...hand.state.board]).category : null,
       legalActions: getLegalActions(hand.state, own.seatId),
     }
     const fields = projectRecipient(guest, seat)
     if (shared.stage === 'playing') return { ...common, ...fields, ...shared, self: player ?? spectator }
-    const self = player ?? (seat ? { role: 'player' as const, seatId: seat.seatId, holeCards: null, legalActions: [] } : spectator)
+    const self = player ?? (seat ? { role: 'player' as const, seatId: seat.seatId, holeCards: null, category: null, legalActions: [] } : spectator)
     return { ...common, ...fields, ...shared, self }
   }
 }

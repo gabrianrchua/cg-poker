@@ -310,19 +310,28 @@ input, select {
   background: var(--accent-subtle);
 }
 
+.table-seats .folded-seat {
+  background: var(--surface-muted);
+}
+
+.private-hand-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.25rem 0.65rem;
+}
+
 .wager-form {
   display: grid;
-  grid-template-columns: minmax(0, 11rem) auto;
-  justify-content: start;
+  gap: 0.4rem;
+}
+
+.wager-controls {
   align-items: end;
-  gap: 0.4rem 0.65rem;
 }
 
 .wager-form label {
   display: grid;
+  width: 5.5rem;
   gap: 0.25rem;
-}
-
-.wager-form p {
-  grid-column: 1 / -1;
 }

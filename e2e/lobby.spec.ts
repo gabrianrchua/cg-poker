@@ -17,6 +17,7 @@ const test = base.extend<{ openGuest: (options?: BrowserContextOptions) => Promi
 
 const ready = 'Confirm settings and ready up'
 const cardName = /^(?:[2-9]|Ten|Jack|Queen|King|Ace) of (?:clubs|diamonds|hearts|spades)$/u
+const categoryName = /^(?:High card|One pair|Two pair|Three of a kind|Straight|Flush|Full house|Four of a kind|Straight flush)$/u
 const roomUrl = /\/room\/[23456789ABCDEFGHJKLMNPQRSTUVWXYZ]{6}$/u
 
 async function continueAs(page: Page, displayName: string) {
@@ -316,9 +317,25 @@ test('keyboard focus returns to the turn status across two betting turns', async
   await host.keyboard.press('Tab')
   await expect(host.getByRole('button', { name: /^All in ·/u })).toBeFocused()
   await host.keyboard.press('Tab')
-  await expect(host.getByLabel('Bet to')).toBeFocused()
-  await host.keyboard.press('Enter')
-  await expect(host.getByText('Sam bet 10.', { exact: true })).toBeVisible()
+  const betInput = host.getByLabel('Bet to')
+  await expect(betInput).toBeFocused()
+  const shortcuts = host.getByRole('group', { name: 'Wager shortcuts' })
+  await expect(betInput).toHaveValue('10')
+  await shortcuts.getByRole('button', { name: '+10', exact: true }).click()
+  await expect(betInput).toHaveValue('20')
+  const addFifty = shortcuts.getByRole('button', { name: '+50', exact: true })
+  await addFifty.click()
+  await expect(betInput).toHaveValue('70')
+  const maximum = Number(await betInput.getAttribute('max'))
+  await betInput.fill(String(maximum - 1))
+  await addFifty.click()
+  await expect(betInput).toHaveValue(String(maximum))
+  await expect(addFifty).toBeDisabled()
+  await expect(turnStatus).toHaveText('Your turn')
+
+  await betInput.fill('70')
+  await betInput.press('Enter')
+  await expect(host.getByText('Sam bet 70.', { exact: true })).toBeVisible()
   await expect(turnStatus).toHaveText('Lee to act')
   await expect(turnStatus).toBeFocused()
 })
@@ -511,14 +528,24 @@ test('two players deal again and finish the match while a third browser watches'
   await expect(host.getByRole('listitem').filter({ hasText: 'Lee' }).getByText('Ready', { exact: true })).toBeVisible()
 
   const confirm = host.getByRole('button', { name: ready })
+  const matchSettings = (page: Page) => page.getByRole('region', { name: 'Match settings' })
+  const stackField = host.getByLabel('Starting stack', { exact: true })
+  const smallBlindField = host.getByLabel('Small blind', { exact: true })
   const bigBlindField = host.getByLabel('Big blind', { exact: true })
-  await host.getByLabel('Starting stack', { exact: true }).fill('1500')
-  await host.getByLabel('Small blind', { exact: true }).fill('10')
-  await bigBlindField.fill('10')
+  await expect(matchSettings(host).getByText('Starting chips per player')).toHaveCount(0)
+  await expect(matchSettings(host).getByRole('button', { name: 'Save settings' })).toHaveCount(0)
+  await stackField.fill('1500')
+  await expect(matchSettings(watcher).getByText('1,500', { exact: true })).toBeVisible()
+  await expect(stackField).toBeFocused()
+  await bigBlindField.fill('15')
+  await expect(matchSettings(player).getByText('5 / 15', { exact: true })).toBeVisible()
+  await smallBlindField.fill('15')
   await confirm.click()
   await expect(host.getByRole('alert')).toHaveText('The small blind must be lower than the big blind.')
   await expect(watcher.getByRole('heading', { name: 'Waiting room' })).toBeVisible()
+  await expect(matchSettings(watcher).getByText('5 / 15', { exact: true })).toBeVisible()
 
+  await smallBlindField.fill('10')
   await bigBlindField.fill('20')
   await confirm.click()
   for (const page of [host, player, watcher]) {
@@ -531,7 +558,9 @@ test('two players deal again and finish the match while a third browser watches'
   const button = await actingGuest([host, player])
   const bigBlind = button === host ? player : host
   for (const page of [host, player]) {
-    await expect(page.getByRole('region', { name: 'Your cards' }).getByRole('img', { name: cardName })).toHaveCount(2)
+    const privateHand = page.getByRole('region', { name: 'Your cards' })
+    await expect(privateHand.getByRole('img', { name: cardName })).toHaveCount(2)
+    await expect(privateHand.getByText(categoryName)).toHaveCount(0)
     await expectNoHorizontalScroll(page)
   }
   await expect(watcher.getByRole('region', { name: 'Your cards' })).toHaveCount(0)
@@ -543,6 +572,9 @@ test('two players deal again and finish the match while a third browser watches'
   await bigBlind.reload()
   await bigBlind.getByRole('button', { name: 'Check', exact: true }).click()
   await expect(watcher.getByRole('group', { name: 'Community cards' }).getByRole('img')).toHaveCount(3)
+  for (const page of [host, player]) {
+    await expect(page.getByRole('region', { name: 'Your cards' }).getByText(categoryName)).toBeVisible()
+  }
   const betInput = bigBlind.getByLabel('Bet to', { exact: true })
   await betInput.fill('25')
   await betInput.press('Enter')
@@ -636,7 +668,9 @@ test('eight guests can take seats and a ninth can watch the full table', async (
   }
   const actor = await actingGuest(players)
   await actor.getByRole('button', { name: 'Fold', exact: true }).click()
-  await expect(watcher.getByText('Folded', { exact: true })).toHaveCount(1)
+  const folded = watcher.getByRole('listitem').filter({ has: watcher.getByText('Folded', { exact: true }) })
+  await expect(folded).toHaveCount(1)
+  await expect(folded).toHaveCSS('background-color', 'rgb(244, 246, 245)')
   await expect(watcher.getByRole('region', { name: 'Your cards' })).toHaveCount(0)
   await expectNoHorizontalScroll(watcher)
 })

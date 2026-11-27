@@ -50,6 +50,7 @@ export const HAND_CATEGORIES = [
 
 export const CardSchema = z.strictObject({ rank: z.literal(CARD_RANKS), suit: z.enum(CARD_SUITS) }).readonly()
 const holeCards = z.tuple([CardSchema, CardSchema]).readonly()
+const handCategory = z.enum(HAND_CATEGORIES)
 const street = z.enum(['preflop', 'flop', 'turn', 'river'])
 
 export const BettingActionSchema = z.discriminatedUnion('kind', [
@@ -68,6 +69,7 @@ export const TablePlayerSelfSchema = z.strictObject({
   role: z.literal('player'),
   seatId: SeatIdSchema,
   holeCards,
+  category: handCategory.nullable(),
   legalActions: z.array(legalAction).max(5).readonly(),
 })
 
@@ -117,7 +119,7 @@ export const SettledTableSchema = publicTable.extend({
     z.strictObject({ kind: z.literal('uncontested'), winnerSeatId: SeatIdSchema }),
     z.strictObject({
       kind: z.literal('showdown'),
-      revealed: z.array(z.strictObject({ seatId: SeatIdSchema, holeCards, category: z.enum(HAND_CATEGORIES) })).max(MAX_PLAYERS),
+      revealed: z.array(z.strictObject({ seatId: SeatIdSchema, holeCards, category: handCategory })).max(MAX_PLAYERS),
     }),
   ]),
   pots: z.array(z.strictObject({

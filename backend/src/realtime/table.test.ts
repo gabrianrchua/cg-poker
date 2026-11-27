@@ -279,7 +279,15 @@ test('the directory stops updates after joining or unsubscribing and sends a fre
 })
 
 test('Socket.IO delivers only the owner’s cards and legal options until a contested reveal, including on reconnect', async () => {
-  const server = wireServer()
+  const openingCards: Card[] = [
+    { rank: 14, suit: 'clubs' }, { rank: 6, suit: 'hearts' }, { rank: 2, suit: 'spades' },
+    { rank: 9, suit: 'diamonds' }, { rank: 7, suit: 'hearts' }, { rank: 3, suit: 'spades' },
+    { rank: 13, suit: 'diamonds' }, { rank: 8, suit: 'clubs' }, { rank: 10, suit: 'spades' }, { rank: 12, suit: 'hearts' },
+    { rank: 5, suit: 'clubs' }, { rank: 9, suit: 'spades' }, { rank: 4, suit: 'diamonds' }, { rank: 11, suit: 'diamonds' },
+  ]
+  const deck = [...openingCards, ...createDeck().filter((card) =>
+    !openingCards.some(({ rank, suit }) => card.rank === rank && card.suit === suit))]
+  const server = wireServer(() => deck)
   try {
     const players = await Promise.all([connect(server.http), connect(server.http), connect(server.http)])
     const watcher = await connect(server.http)
@@ -292,12 +300,11 @@ test('Socket.IO delivers only the owner’s cards and legal options until a cont
     const publicBoard = original.table
     expect(publicBoard.board).toEqual([])
     expect(original.self).toEqual({ role: 'spectator' })
-    const deck = createDeck()
     const dealOrder = [smallBlindSeatId, bigBlindSeatId, foldingSeat]
     for (const [index, seatId] of dealOrder.entries()) {
       const view = playing(players[seatId]!)
       expect(view.table).toEqual(publicBoard)
-      expect(view.self).toMatchObject({ role: 'player', seatId, holeCards: [deck[index], deck[index + 3]] })
+      expect(view.self).toMatchObject({ role: 'player', seatId, holeCards: [deck[index], deck[index + 3]], category: null })
       if (view.self.role === 'player') expect(view.self.legalActions.length > 0).toBe(seatId === foldingSeat)
     }
 
@@ -342,8 +349,22 @@ test('Socket.IO delivers only the owner’s cards and legal options until a cont
     expect(playing(replacement)).toEqual(afterCall)
     await watcher.poll()
 
+    const categories = {
+      flop: ['high-card', 'high-card'],
+      turn: ['one-pair', 'straight'],
+      river: ['straight', 'straight'],
+    } as const
     while (watcher.view().stage === 'playing') {
       const current = playing(watcher)
+      const { street } = current.table
+      if (street !== 'preflop') {
+        for (const [index, seatId] of [smallBlindSeatId, bigBlindSeatId].entries()) {
+          const player = players[seatId]!
+          if (player.view().revision < current.revision) await player.poll()
+          expect(playing(player).self).toMatchObject({ category: categories[street][index] })
+        }
+        expect(current.self).toEqual({ role: 'spectator' })
+      }
       const actor = players[current.table.turn.seatId]!
       expect((await actor.command({ type: 'table.act', ...turnTarget(current), action: { kind: 'check' } })).ok).toBe(true)
       await watcher.poll()
@@ -370,7 +391,7 @@ test('Socket.IO delivers only the owner’s cards and legal options until a cont
 
     const restored = await connect(server.http, credentials[foldingSeat])
     expect(restored.view().self).toEqual({
-      role: 'player', seatId: foldingSeat, holeCards: [deck[2], deck[5]], legalActions: [],
+      role: 'player', seatId: foldingSeat, holeCards: [deck[2], deck[5]], category: 'straight', legalActions: [],
     })
     expect(restored.view()).toMatchObject({ table: result.table })
   } finally {

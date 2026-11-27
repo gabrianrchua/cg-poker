@@ -2,7 +2,7 @@ import {
   MAX_PLAYERS, MAX_STARTING_STACK, MIN_PLAYERS, MatchSettingsSchema,
   type LobbyCommandInput, type MatchSettings, type RoomSnapshot,
 } from '@cg-poker/shared'
-import { useState, type FormEvent } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 
 import { BotReplacementControls, BotTakeoverControls } from './BotSeatControls'
 import { RoomInvite } from './RoomInvite'
@@ -11,46 +11,96 @@ import { roomSeatName } from './roomSeatName'
 const chips = new Intl.NumberFormat()
 
 const settingsFormId = 'match-settings-form'
+const settingsSaveDelayMs = 400
+const settingsFields = [
+  { name: 'startingStack', label: 'Starting stack', min: 2 },
+  { name: 'smallBlind', label: 'Small blind', min: 1 },
+  { name: 'bigBlind', label: 'Big blind', min: 2 },
+] as const
 
-function SettingsForm({ settings, disabled, onSubmit }: {
+type SettingsDraft = Record<keyof MatchSettings, string>
+
+function SettingsForm({ code, lobbyVersion, settings, online, disabled, onCommand }: {
+  code: string
+  lobbyVersion: number
   settings: MatchSettings
+  online: boolean
   disabled: boolean
-  onSubmit: (settings: MatchSettings, ready: boolean) => void
+  onCommand: (command: LobbyCommandInput) => void
 }) {
+  const [draft, setDraft] = useState<SettingsDraft>(() => ({
+    startingStack: String(settings.startingStack),
+    smallBlind: String(settings.smallBlind),
+    bigBlind: String(settings.bigBlind),
+  }))
   const [error, setError] = useState<string | null>(null)
+  const saveTimer = useRef<number | undefined>(undefined)
+  const lastAutosave = useRef<{ draft: SettingsDraft; lobbyVersion: number } | null>(null)
+  const parsed = useMemo(() => MatchSettingsSchema.safeParse({
+    startingStack: Number(draft.startingStack),
+    smallBlind: Number(draft.smallBlind),
+    bigBlind: Number(draft.bigBlind),
+  }), [draft])
+  const saved = parsed.success && settingsFields.every(({ name }) => parsed.data[name] === settings[name])
 
-  function save(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault()
-    const form = new FormData(event.currentTarget)
-    const parsed = MatchSettingsSchema.safeParse({
-      startingStack: Number(form.get('startingStack')),
-      smallBlind: Number(form.get('smallBlind')),
-      bigBlind: Number(form.get('bigBlind')),
-    })
+  const save = useCallback((ready: boolean) => {
     if (!parsed.success) {
       setError(parsed.error.issues[0]?.message ?? 'Check the starting stack and blinds.')
       return
     }
     setError(null)
+    if (ready) {
+      onCommand({ type: 'room.ready', code, lobbyVersion, ready: true, settings: parsed.data })
+    } else if (!saved) {
+      onCommand({ type: 'room.settings', code, lobbyVersion, settings: parsed.data })
+    }
+  }, [code, lobbyVersion, onCommand, parsed, saved])
+
+  useEffect(() => {
+    if (!online) lastAutosave.current = null
+    if (disabled || saved || (lastAutosave.current?.draft === draft && lastAutosave.current.lobbyVersion === lobbyVersion)) return
+
+    const timer = window.setTimeout(() => {
+      lastAutosave.current = { draft, lobbyVersion }
+      save(false)
+    }, settingsSaveDelayMs)
+    saveTimer.current = timer
+    return () => window.clearTimeout(timer)
+  }, [disabled, draft, lobbyVersion, online, save, saved])
+
+  function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (disabled) return
+    window.clearTimeout(saveTimer.current)
     const { submitter } = event.nativeEvent as SubmitEvent
-    onSubmit(parsed.data, submitter?.getAttribute('value') === 'ready')
+    save(submitter?.getAttribute('value') === 'ready')
   }
 
   return (
-    <form id={settingsFormId} className="form" onSubmit={save}>
+    <form id={settingsFormId} className="form" onSubmit={submit}>
       <div className="settings-fields">
-        <label>Starting stack<input name="startingStack" type="number" min={2} max={MAX_STARTING_STACK} required defaultValue={settings.startingStack} disabled={disabled} /></label>
-        <label>Small blind<input name="smallBlind" type="number" min={1} max={MAX_STARTING_STACK} required defaultValue={settings.smallBlind} disabled={disabled} /></label>
-        <label>Big blind<input name="bigBlind" type="number" min={2} max={MAX_STARTING_STACK} required defaultValue={settings.bigBlind} disabled={disabled} /></label>
+        {settingsFields.map(({ name, label, min }) => (
+          <label key={name}>{label}
+            <input name={name} type="number" min={min} max={MAX_STARTING_STACK} required value={draft[name]} disabled={!online}
+              onChange={(event) => {
+                window.clearTimeout(saveTimer.current)
+                const { value } = event.currentTarget
+                setDraft((previous) => ({ ...previous, [name]: value }))
+                setError(null)
+              }} />
+          </label>
+        ))}
       </div>
       {error && <p role="alert" className="notice">{error}</p>}
-      <button type="submit" className="secondary" disabled={disabled}>Save settings</button>
+      {/* Enter in a settings field saves the draft without activating the ready button. */}
+      <button type="submit" hidden>Save settings</button>
     </form>
   )
 }
 
-export function LobbyScreen({ room, disabled, onCommand, onLeave }: {
+export function LobbyScreen({ room, online, disabled, onCommand, onLeave }: {
   room: Extract<RoomSnapshot, { stage: 'waiting' }>
+  online: boolean
   disabled: boolean
   onCommand: (command: LobbyCommandInput) => void
   onLeave: () => void
@@ -96,18 +146,13 @@ export function LobbyScreen({ room, disabled, onCommand, onLeave }: {
         </section>
         <section className="panel" aria-labelledby="settings-heading">
           <h2 id="settings-heading">Match settings</h2>
-          <dl className="settings-summary">
-            <div><dt>Starting chips per player</dt><dd>{chips.format(startingStack)}</dd></div>
-            <div><dt>Fixed blinds</dt><dd>{chips.format(smallBlind)} / {chips.format(bigBlind)}</dd></div>
-          </dl>
-          {isHost && (
-            <SettingsForm
-              key={`${startingStack}:${smallBlind}:${bigBlind}`}
-              settings={room.settings} disabled={disabled}
-              onSubmit={(settings, ready) => onCommand(ready
-                ? { type: 'room.ready', ...lobbyTarget, ready: true, settings }
-                : { type: 'room.settings', ...lobbyTarget, settings })}
-            />
+          {isHost ? (
+            <SettingsForm key={room.code} {...lobbyTarget} settings={room.settings} online={online} disabled={disabled} onCommand={onCommand} />
+          ) : (
+            <dl className="settings-summary">
+              <div><dt>Starting chips per player</dt><dd>{chips.format(startingStack)}</dd></div>
+              <div><dt>Fixed blinds</dt><dd>{chips.format(smallBlind)} / {chips.format(bigBlind)}</dd></div>
+            </dl>
           )}
         </section>
       </div>

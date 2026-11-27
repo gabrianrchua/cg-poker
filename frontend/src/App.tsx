@@ -40,7 +40,7 @@ export function App() {
     if (currentCode && path !== roomPath(currentCode)) navigate(roomPath(currentCode), true)
   }, [currentCode, path, navigate])
 
-  async function command(input: LobbyCommandInput): Promise<boolean> {
+  const command = useCallback(async (input: LobbyCommandInput): Promise<boolean> => {
     setBusy(true)
     setError(null)
     try {
@@ -52,7 +52,7 @@ export function App() {
     } finally {
       setBusy(false)
     }
-  }
+  }, [send])
 
   const inspectRoom = useCallback(async (code: string): Promise<RoomEntry> => {
     const result = await send({ type: 'room.inspect', code })
@@ -81,7 +81,7 @@ export function App() {
       {error && (room || route.kind !== 'room' || !guest) && <p role="alert" className="notice">{error}</p>}
       {room ? (
         room.stage === 'waiting'
-          ? <LobbyScreen room={room} disabled={disabled} onCommand={(input) => void command(input)} onLeave={leaveRoom} />
+          ? <LobbyScreen room={room} online={online} disabled={disabled} onCommand={command} onLeave={leaveRoom} />
           : <TableScreen room={room} online={online} disabled={disabled}
               onCommand={(input) => void command(input)} onLeave={leaveRoom} />
       ) : route.kind === 'invalid' ? (

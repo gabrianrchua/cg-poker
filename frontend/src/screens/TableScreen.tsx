@@ -1,7 +1,7 @@
 import type {
   BettingAction, Card, LegalAction, LobbyCommandInput, PlayingTable, RoomSnapshot, SettledTable,
 } from '@cg-poker/shared'
-import { useRef, type FormEvent } from 'react'
+import { useRef, useState, type FormEvent } from 'react'
 
 import { BotReplacementControls, BotTakeoverControls } from './BotSeatControls'
 import { LateSeatControls } from './LateSeatControls'
@@ -58,18 +58,27 @@ function actionSummary(move: NonNullable<PlayingTable['lastAction']>): string {
   }
 }
 
-function BettingControls({ legalActions, disabled, onAction }: {
+function BettingControls({ legalActions, bigBlind, disabled, onAction }: {
   legalActions: readonly LegalAction[]
+  bigBlind: number
   disabled: boolean
   onAction: (action: BettingAction) => void
 }) {
   const wager = legalActions.find((action) => 'minTo' in action)
   const wagerLabel = wager?.kind === 'bet' ? 'Bet' : 'Raise'
+  const [amount, setAmount] = useState(wager ? String(wager.minTo) : '')
+
+  function increaseAmount(increment: number) {
+    if (!wager) return
+    const input = Number(amount)
+    const current = Number.isSafeInteger(input) ? Math.max(input, wager.minTo) : wager.minTo
+    setAmount(String(Math.min(current + increment, wager.maxTo)))
+  }
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     if (!wager || disabled) return
-    const to = Number(new FormData(event.currentTarget).get('wager'))
+    const to = Number(amount)
     if (Number.isSafeInteger(to) && to >= wager.minTo && to <= wager.maxTo) {
       onAction({ kind: wager.kind, to })
     }
@@ -93,12 +102,21 @@ function BettingControls({ legalActions, disabled, onAction }: {
       </div>
       {wager && (
         <form className="wager-form" onSubmit={submit}>
-          <label>
-            {wagerLabel} to
-            <input name="wager" type="number" min={wager.minTo} max={wager.maxTo} step={1}
-              defaultValue={wager.minTo} inputMode="numeric" aria-describedby="wager-range" disabled={disabled} required />
-          </label>
-          <button type="submit" className="secondary" disabled={disabled}>{wagerLabel}</button>
+          <div className="actions wager-controls">
+            <label>
+              {wagerLabel} to
+              <input name="wager" type="number" min={wager.minTo} max={wager.maxTo} step={1}
+                value={amount} onChange={(event) => setAmount(event.currentTarget.value)}
+                inputMode="numeric" aria-describedby="wager-range" disabled={disabled} required />
+            </label>
+            <button type="submit" className="secondary" disabled={disabled}>{wagerLabel}</button>
+            <div className="actions" role="group" aria-label="Wager shortcuts">
+              {[bigBlind, 5 * bigBlind].map((increment) => (
+                <button key={increment} type="button" className="secondary" disabled={disabled || Number(amount) === wager.maxTo}
+                  onClick={() => increaseAmount(increment)}>+{chips.format(increment)}</button>
+              ))}
+            </div>
+          </div>
           <p id="wager-range" className="muted">{chips.format(wager.minTo)}–{chips.format(wager.maxTo)} chips total this round</p>
         </form>
       )}
@@ -220,10 +238,14 @@ export function TableScreen({ room, online, disabled, onCommand, onLeave }: {
       )}
       {own?.holeCards && (
         <section ref={privateHand} className="panel private-hand" aria-labelledby="private-hand-heading">
-          <h2 id="private-hand-heading">Your cards</h2>
+          <div className="private-hand-title">
+            <h2 id="private-hand-heading">Your cards</h2>
+            {online && own.category && <span className="muted">{rankNames[own.category]}</span>}
+          </div>
           <CardRow cards={online ? own.holeCards : []} slots={2} />
           {turn && acting && (
-            <BettingControls key={`${table.handId}:${turn.turnId}`} legalActions={own.legalActions} disabled={disabled} onAction={act} />
+            <BettingControls key={`${table.handId}:${turn.turnId}`} legalActions={own.legalActions} bigBlind={settings.bigBlind}
+              disabled={disabled} onAction={act} />
           )}
         </section>
       )}
@@ -231,7 +253,7 @@ export function TableScreen({ room, online, disabled, onCommand, onLeave }: {
         <h2 id="table-players-heading">Players</h2>
         <ul className="table-list table-seats">
           {table.players.map((player) => (
-            <li key={player.seatId} className={player.seatId === turn?.seatId ? 'acting-seat' : undefined}>
+            <li key={player.seatId} className={player.folded ? 'folded-seat' : player.seatId === turn?.seatId ? 'acting-seat' : undefined}>
               <div className="table-meta">
                 <strong>{roomSeatName(room, seats.get(player.seatId) ?? player)}{player.seatId === own?.seatId && !player.exitReason && <span className="muted"> (you)</span>}</strong>
                 <strong>{chips.format(player.stack)} chips</strong>
