@@ -670,6 +670,57 @@ test('keeps an all-in departure eligible for its payout and retires the winnings
   }
 })
 
+test.each([
+  { timing: 'reserved before payout', reserveBeforePayout: true },
+  { timing: 'requested after payout', reserveBeforePayout: false },
+])('blocks a bot takeover $timing for a guest who leaves all-in and busts', ({ reserveBeforePayout }) => {
+  vi.useFakeTimers()
+  const { lobby, guest, send, view } = createLobby()
+  try {
+    for (const name of ['host', 'departing', 'player', 'watcher']) guest(name)
+    expect(send('host', { type: 'room.create' }).ok).toBe(true)
+    const { code } = view()
+    const target = () => ({ code, lobbyVersion: view().lobbyVersion })
+    const watch = { type: 'room.enter', code, role: 'spectator' } as const
+    const takeover = { type: 'room.takeover', code, seatId: 2 } as const
+    expect(send('departing', { type: 'room.enter', code, role: 'player' }).ok).toBe(true)
+    expect(send('host', { type: 'room.add-bot', ...target() }).ok).toBe(true)
+    expect(send('player', { type: 'room.enter', code, role: 'player' }).ok).toBe(true)
+    for (const name of ['host', 'departing', 'player']) {
+      expect(send(name, { type: 'room.ready', ...target(), ready: true }).ok).toBe(true)
+    }
+    expect(send('host', { type: 'room.start', ...target() }).ok).toBe(true)
+
+    const act = { type: 'table.act', code, handId: 1 } as const
+    expect(send('player', { ...act, turnId: 1, action: { kind: 'fold' } }).ok).toBe(true)
+    expect(send('host', { ...act, turnId: 2, action: { kind: 'all-in' } }).ok).toBe(true)
+    expect(send('departing', { ...act, turnId: 3, action: { kind: 'all-in' } }).ok).toBe(true)
+    expect(send('departing', { type: 'room.leave', code }).ok).toBe(true)
+    expect(send('departing', watch).ok).toBe(true)
+    if (reserveBeforePayout) {
+      expect(send('departing', takeover).ok).toBe(true)
+      expect(view('departing')).toMatchObject({ stage: 'playing', takeovers: [{ seatId: 2, isMine: true }] })
+    }
+
+    vi.advanceTimersByTime(650) // The bot folds, leaving the host and the departing player at showdown.
+    expect(view()).toMatchObject({
+      stage: 'between-hands',
+      match: { exits: [{ seatId: 1, reason: 'left', retiredChips: 0 }] },
+      table: { pots: [{ awards: [{ seatId: 0 }] }] },
+    })
+    if (reserveBeforePayout) {
+      expect(view('departing').self).toEqual({ role: 'spectator' })
+    }
+    expect(send('departing', takeover)).toMatchObject({ ok: false, code: 'takeover-unavailable' })
+    expect(view('departing')).toMatchObject({ self: { role: 'spectator' }, canTakeOver: false, takeovers: [] })
+    expect(send('departing', { type: 'room.inspect', code })).toMatchObject({ result: { entry: { takeoverSeats: [] } } })
+    expect(send('watcher', takeover).ok).toBe(true)
+    expect(view('watcher').self).toMatchObject({ role: 'player', seatId: 2 })
+  } finally {
+    lobby.dispose()
+  }
+})
+
 test('withdraws immediately between hands and closes a match whose seats expire together', () => {
   vi.useFakeTimers()
   const { lobby, code, send, snapshots, table, act, next } = createMatch(3)

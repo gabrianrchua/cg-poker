@@ -381,7 +381,6 @@ export class LobbyService {
       } else if (match.nextStacks.get(seat.seatId) === 0) {
         this.#recordExit(room, match, seat, 'busted')
         if (seat.kind === 'human') {
-          match.eliminatedGuests.add(seat.guest)
           room.spectators.add(seat.guest)
           if (!seat.guest.connectionId) this.#scheduleGuestExpiry(seat.guest, IDLE_ROOM_MS)
         }
@@ -389,7 +388,7 @@ export class LobbyService {
     }
     this.#finishMatch(room, match)
     for (const [seatId, { guest, kind }] of room.reservations) {
-      if (!guest.connectionId || !room.spectators.has(guest)) continue
+      if (!guest.connectionId || !room.spectators.has(guest) || match.eliminatedGuests.has(guest)) continue
       if (kind === 'late-seat') {
         if (lateSeatingOpen(match)) this.#admitLateSeat(room, match, seatId, guest)
         continue
@@ -415,6 +414,7 @@ export class LobbyService {
   #recordExit(room: Room, match: RoomMatch, seat: Seat, reason: WithdrawalReason | 'busted'): void {
     const { seatId } = seat
     const chips = match.nextStacks.get(seatId)!
+    if (seat.kind === 'human' && chips === 0) match.eliminatedGuests.add(seat.guest)
     match.nextStacks.delete(seatId)
     if (match.hand.participants.has(seatId) && !match.hand.departures.has(seatId)) match.hand.departures.set(seatId, reason)
     this.#removeSeat(room, seat)
