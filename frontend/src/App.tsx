@@ -71,7 +71,7 @@ export function App() {
     <main className="shell">
       {room && <p className="brand">CG Poker</p>}
       <h1>{title}</h1>
-      {!room && route.kind === 'home' && <p className="intro">No-limit Texas Hold’em for 2–8 friends, played with virtual chips.</p>}
+      {!room && route.kind === 'home' && <p className="intro">Play no-limit Texas Hold’em with friends or bots using virtual chips.</p>}
       {!online && (
         <p role="status" className="notice">{status === 'connecting'
           ? 'Connecting to the lobby…'

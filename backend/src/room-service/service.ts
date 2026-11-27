@@ -15,16 +15,21 @@ import {
   type WithdrawalReason,
 } from '@cg-poker/shared'
 
+import { chooseBotAction } from '../bots/strategy.js'
 import {
   applyBettingAction, getLegalActions, settleHand, shuffleDeck, startHand,
   type Card, type HandState, type StartHandInput,
 } from '../game-engine/index.js'
-import { canDealNext, canStart, findSeat, retiredChips, type Guest, type Room, type RoomHand, type RoomMatch, type Seat } from './model.js'
+import {
+  canDealNext, canStart, findHost, findSeat, retiredChips, seatDisplayName,
+  type Guest, type HumanSeat, type Room, type RoomHand, type RoomMatch, type Seat,
+} from './model.js'
 import { projectRoom, projectRoomEntry } from './views.js'
 
 const SEAT_RECONNECT_MS = 60_000
 const IDLE_ROOM_MS = 15 * 60_000
 const COMMAND_HISTORY_LIMIT = 128
+const BOT_THINK_MS = 650
 
 const updated = { ok: true, result: { kind: 'updated' } } as const satisfies LobbyAcknowledgement
 
@@ -129,7 +134,10 @@ export class LobbyService {
   }
 
   dispose(): void {
-    for (const room of this.#rooms.values()) clearTimeout(room.expiry)
+    for (const room of this.#rooms.values()) {
+      clearTimeout(room.expiry)
+      clearTimeout(room.botTurn?.timer)
+    }
     for (const guest of this.#credentials.values()) clearTimeout(guest.expiry)
     this.#rooms.clear()
     this.#credentials.clear()
@@ -185,7 +193,7 @@ export class LobbyService {
       return updated
     }
 
-    if (room.seats[0] !== seat) return rejected('host-required', 'Only the host can do that.')
+    if (findHost(room) !== seat) return rejected('host-required', 'Only the host can do that.')
     if (command.type === 'room.settings') {
       const { startingStack, smallBlind, bigBlind } = command.settings
       if (room.settings.startingStack !== startingStack
@@ -197,7 +205,23 @@ export class LobbyService {
       return updated
     }
 
-    if (!canStart(room, guest)) return rejected('not-ready', 'At least two players must be connected and ready.')
+    if (command.type === 'room.add-bot' || command.type === 'room.remove-bot') {
+      if (command.type === 'room.add-bot') {
+        if (room.seats.length >= MAX_PLAYERS) return rejected('room-full', 'All eight seats are taken.')
+        let number = 1
+        while (room.seats.some((seat) => seat.kind === 'bot' && seat.displayName === `Bot ${number}`)) number++
+        room.seats.push({ kind: 'bot', seatId: freeSeatId(room), displayName: `Bot ${number}` })
+      } else {
+        const bot = room.seats.find((seat) => seat.kind === 'bot' && seat.seatId === command.seatId)
+        if (!bot) return rejected('bot-not-found', 'There is no bot in that seat.')
+        this.#removeSeat(room, bot)
+      }
+      this.#resetReady(room)
+      this.#publish(room)
+      return updated
+    }
+
+    if (!canStart(room, guest)) return rejected('not-ready', 'Fill at least two seats and make sure every human player is connected and ready.')
     room.match = {
       totalChips: room.seats.length * room.settings.startingStack,
       exits: [],
@@ -240,13 +264,13 @@ export class LobbyService {
       handId,
       turnId: 1,
       state,
-      names: new Map(room.seats.map(({ seatId, guest }) => [seatId, guest.displayName])),
+      participants: new Map(room.seats.map((seat) => [seat.seatId, { displayName: seatDisplayName(seat), kind: seat.kind }])),
       lastAction: null,
       settlement: state.phase.kind === 'betting' ? null : settleHand(state),
     }
   }
 
-  #act(room: Room, seatId: number, command: Extract<LobbyCommand, { type: 'table.act' }>): LobbyAcknowledgement {
+  #act(room: Room, seatId: number, command: { handId: number; turnId: number; action: BettingAction }): LobbyAcknowledgement {
     const match = room.match
     const hand = match?.hand
     if (!match || !hand || hand.settlement || command.handId !== hand.handId || command.turnId !== hand.turnId) {
@@ -282,7 +306,7 @@ export class LobbyService {
     while (state.phase.kind === 'betting') {
       const { actingSeatId } = state.phase
       const seat = room.seats.find(({ seatId }) => seatId === actingSeatId)!
-      if (!seat.withdrawal) break
+      if (seat.kind !== 'human' || !seat.withdrawal) break
       const check = getLegalActions(state, actingSeatId).some(({ kind }) => kind === 'check')
       const action = { kind: check ? 'check' : 'fold' } as const
       const result = applyBettingAction(state, actingSeatId, action)
@@ -298,26 +322,30 @@ export class LobbyService {
     if (!settlement) return
     for (const seat of [...room.seats]) {
       const stack = settlement.stacks.find(({ seatId }) => seatId === seat.seatId)!.stack
-      if (seat.withdrawal) {
+      if (seat.kind === 'human' && seat.withdrawal) {
         this.#recordExit(room, match, seat, seat.withdrawal, stack)
       } else if (stack === 0) {
         this.#recordExit(room, match, seat, 'busted', 0)
-        room.spectators.add(seat.guest)
-        if (!seat.guest.connectionId) this.#scheduleGuestExpiry(seat.guest, IDLE_ROOM_MS)
+        if (seat.kind === 'human') {
+          room.spectators.add(seat.guest)
+          if (!seat.guest.connectionId) this.#scheduleGuestExpiry(seat.guest, IDLE_ROOM_MS)
+        }
       }
     }
     this.#finishMatch(room, match)
   }
 
   #finishMatch(room: Room, match: RoomMatch): void {
-    if (match.outcome || room.seats.length >= MIN_PLAYERS) return
-    const [winner] = room.seats
-    match.outcome = winner ? { kind: 'winner', seatId: winner.seatId } : { kind: 'closed' }
+    if (match.outcome) return
+    const [lastSeat] = room.seats
+    if (!lastSeat) match.outcome = { kind: 'closed' }
+    else if (room.seats.length === 1) match.outcome = { kind: 'winner', seatId: lastSeat.seatId }
+    else if (!findHost(room)) match.outcome = { kind: 'bots-remaining' }
   }
 
   #recordExit(room: Room, match: RoomMatch, seat: Seat, reason: WithdrawalReason | 'busted', chips: number): void {
     this.#removeSeat(room, seat)
-    match.exits.push({ seatId: seat.seatId, displayName: seat.guest.displayName, reason, retiredChips: chips })
+    match.exits.push({ seatId: seat.seatId, displayName: seatDisplayName(seat), reason, retiredChips: chips })
   }
 
   #createRoom(guest: Guest): LobbyAcknowledgement {
@@ -330,13 +358,14 @@ export class LobbyService {
 
     const room: Room = {
       code,
-      seats: [{ seatId: 0, guest, ready: false, reconnectUntil: null, withdrawal: null }],
+      seats: [{ kind: 'human', seatId: 0, guest, ready: false, reconnectUntil: null, withdrawal: null }],
       spectators: new Set(),
       match: undefined,
       settings: { ...DEFAULT_MATCH_SETTINGS },
       revision: 0,
       lobbyVersion: 0,
       expiry: undefined,
+      botTurn: undefined,
     }
     this.#rooms.set(code, room)
     guest.room = room
@@ -355,10 +384,8 @@ export class LobbyService {
       if (room.match) return rejected('seating-closed', 'Seating is closed. You can still watch.')
       if (room.seats.length >= MAX_PLAYERS) return rejected('room-full', 'All eight seats are taken. You can still watch.')
 
-      let seatId = 0
-      while (room.seats.some((seat) => seat.seatId === seatId)) seatId++
       room.spectators.delete(guest)
-      room.seats.push({ seatId, guest, ready: false, reconnectUntil: null, withdrawal: null })
+      room.seats.push({ kind: 'human', seatId: freeSeatId(room), guest, ready: false, reconnectUntil: null, withdrawal: null })
       this.#resetReady(room)
     } else {
       room.spectators.add(guest)
@@ -385,6 +412,7 @@ export class LobbyService {
       const match = room.match
       if (!match) {
         this.#removeSeat(room, seat)
+        if (!findHost(room)) room.seats.length = 0
         this.#resetReady(room)
       } else if (match.outcome) {
         this.#removeSeat(room, seat)
@@ -433,7 +461,8 @@ export class LobbyService {
 
   #expireDueSeats(room: Room): void {
     const now = Date.now()
-    const expired = room.seats.filter(({ reconnectUntil }) => reconnectUntil !== null && reconnectUntil <= now)
+    const expired = room.seats.filter((seat): seat is HumanSeat =>
+      seat.kind === 'human' && seat.reconnectUntil !== null && seat.reconnectUntil <= now)
     if (expired.length === 0) return
 
     // Mark every elapsed reservation before any automatic turn can settle the hand.
@@ -452,13 +481,13 @@ export class LobbyService {
 
   #resetReady(room: Room): void {
     room.lobbyVersion++
-    for (const seat of room.seats) seat.ready = false
+    for (const seat of room.seats) if (seat.kind === 'human') seat.ready = false
   }
 
   #publish(room: Room): void {
     if (room.match) assertChipSupply(room.match)
     room.revision++
-    if (room.seats.some((seat) => !seat.withdrawal && seat.guest.connectionId !== undefined)) {
+    if (room.seats.some((seat) => seat.kind === 'human' && !seat.withdrawal && seat.guest.connectionId !== undefined)) {
       clearTimeout(room.expiry)
       room.expiry = undefined
     } else {
@@ -468,9 +497,39 @@ export class LobbyService {
     for (const guest of roomGuests(room)) {
       if (guest.connectionId) this.#sendSnapshot(guest.connectionId, projectRoom(room, guest))
     }
+    this.#scheduleBotTurn(room)
+  }
+
+  #scheduleBotTurn(room: Room): void {
+    const hand = room.match?.hand
+    if (room.botTurn && room.botTurn.hand === hand) return
+    clearTimeout(room.botTurn?.timer)
+    room.botTurn = undefined
+
+    if (!hand || hand.state.phase.kind !== 'betting') return
+    const { actingSeatId } = hand.state.phase
+    if (!room.seats.some((seat) => seat.seatId === actingSeatId && seat.kind === 'bot')) return
+
+    const timer = setTimeout(() => {
+      if (room.botTurn?.timer !== timer || this.#rooms.get(room.code) !== room || room.match?.hand !== hand) return
+      room.botTurn = undefined
+      const player = hand.state.players.find((seat) => seat.seatId === actingSeatId)!
+      const action = chooseBotAction({
+        holeCards: player.holeCards,
+        board: hand.state.board,
+        legalActions: getLegalActions(hand.state, actingSeatId),
+        stack: player.stack,
+        committedThisStreet: player.committedThisStreet,
+        pot: hand.state.players.reduce((total, seat) => total + seat.committedThisHand, 0),
+        bigBlind: room.settings.bigBlind,
+      })
+      this.#act(room, actingSeatId, { handId: hand.handId, turnId: hand.turnId, action })
+    }, BOT_THINK_MS).unref()
+    room.botTurn = { hand, timer }
   }
 
   #expireRoom(room: Room): void {
+    clearTimeout(room.botTurn?.timer)
     this.#rooms.delete(room.code)
     for (const guest of roomGuests(room)) {
       guest.room = undefined
@@ -480,8 +539,17 @@ export class LobbyService {
   }
 }
 
+function freeSeatId(room: Room): number {
+  let seatId = 0
+  while (room.seats.some((seat) => seat.seatId === seatId)) seatId++
+  return seatId
+}
+
 function roomGuests(room: Room): Guest[] {
-  return [...room.seats.filter((seat) => !seat.withdrawal).map((seat) => seat.guest), ...room.spectators]
+  return [
+    ...room.seats.filter((seat): seat is HumanSeat => seat.kind === 'human' && !seat.withdrawal).map((seat) => seat.guest),
+    ...room.spectators,
+  ]
 }
 
 function assertChipSupply(match: RoomMatch): void {

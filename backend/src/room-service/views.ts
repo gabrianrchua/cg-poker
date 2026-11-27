@@ -1,16 +1,16 @@
 import type { RoomEntry, RoomSnapshot, SettledTable } from '@cg-poker/shared'
 
 import { getLegalActions } from '../game-engine/index.js'
-import { canDealNext, canStart, findSeat, retiredChips, roomStage, type Guest, type Room } from './model.js'
+import { canDealNext, canStart, findHost, findSeat, retiredChips, roomStage, seatDisplayName, type Guest, type Room } from './model.js'
 
 export function projectRoomEntry(room: Room): RoomEntry {
-  return { code: room.code, stage: roomStage(room), playerCount: room.seats.filter((seat) => !seat.withdrawal).length }
+  return { code: room.code, stage: roomStage(room), playerCount: room.seats.filter((seat) => seat.kind === 'bot' || !seat.withdrawal).length }
 }
 
 export function projectRoom(room: Room, guest: Guest): RoomSnapshot {
   const seat = findSeat(room, guest)
-  const seated = room.seats.filter((seat) => !seat.withdrawal)
-  const host = seated[0]
+  const seated = room.seats.filter((seat) => seat.kind === 'bot' || !seat.withdrawal)
+  const host = findHost(room)
 
   const common = {
     code: room.code,
@@ -19,10 +19,11 @@ export function projectRoom(room: Room, guest: Guest): RoomSnapshot {
     settings: { ...room.settings },
     seats: seated.map((player) => ({
       seatId: player.seatId,
-      displayName: player.guest.displayName,
+      displayName: seatDisplayName(player),
+      kind: player.kind,
       host: player === host,
-      connected: player.guest.connectionId !== undefined,
-      ready: player.ready,
+      connected: player.kind === 'bot' || player.guest.connectionId !== undefined,
+      ready: player.kind === 'bot' || player.ready,
     })).sort((left, right) => left.seatId - right.seatId),
     spectatorCount: Array.from(room.spectators).filter((spectator) => spectator.connectionId !== undefined).length,
   }
@@ -57,10 +58,11 @@ export function projectRoom(room: Room, guest: Guest): RoomSnapshot {
       const exited = match.exits.some(({ seatId }) => seatId === player.seatId)
       return {
         seatId: player.seatId,
-        displayName: hand.names.get(player.seatId)!,
-        connected: participant?.guest.connectionId !== undefined && !participant.withdrawal,
-        reconnectUntil: participant?.reconnectUntil ?? null,
-        withdrawal: participant?.withdrawal ?? null,
+        ...hand.participants.get(player.seatId)!,
+        connected: participant !== undefined && (participant.kind === 'bot'
+          || (participant.guest.connectionId !== undefined && !participant.withdrawal)),
+        reconnectUntil: participant?.kind === 'human' ? participant.reconnectUntil : null,
+        withdrawal: participant?.kind === 'human' ? participant.withdrawal : null,
         stack: exited ? 0 : (settlement?.stacks.find(({ seatId }) => seatId === player.seatId)?.stack ?? player.stack),
         folded: player.folded,
         committedThisStreet: player.committedThisStreet,

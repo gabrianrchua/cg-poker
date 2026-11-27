@@ -23,6 +23,7 @@ const rankNames = {
   'straight-flush': 'Straight flush',
 } as const
 const exitLabels = { busted: 'Out of chips', left: 'Withdrew', timeout: 'Reconnect window expired' } as const
+const matchEndMessages = { closed: 'The match ended without a winner.', 'bots-remaining': 'The session ended with only bots remaining.' } as const
 
 function CardRow({ cards, slots = cards.length }: { cards: readonly Card[]; slots?: number }) {
   return (
@@ -165,7 +166,7 @@ export function TableScreen({ room, disabled, onCommand, onLeave }: {
       {room.stage === 'finished' && (
         <section className="panel notice" aria-labelledby="match-result-heading">
           <h2 id="match-result-heading">Match complete</h2>
-          <p role="status">{room.outcome.kind === 'winner' ? `${name(room.outcome.seatId)} wins the match!` : 'The match ended without a winner.'}</p>
+          <p role="status">{room.outcome.kind === 'winner' ? `${name(room.outcome.seatId)} wins the match!` : matchEndMessages[room.outcome.kind]}</p>
         </section>
       )}
       <section className="panel board-panel" aria-labelledby="board-heading">
@@ -216,6 +217,7 @@ export function TableScreen({ room, disabled, onCommand, onLeave }: {
                 <strong>{chips.format(player.stack)} chips</strong>
               </div>
               <div className="seat-status muted">
+                {player.kind === 'bot' && <span>Bot</span>}
                 {player.seatId === buttonSeatId && <span>Dealer</span>}
                 {player.seatId === smallBlindSeatId && <span>Small blind</span>}
                 {player.seatId === bigBlindSeatId && <span>Big blind</span>}

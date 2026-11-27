@@ -76,10 +76,18 @@ export function LobbyScreen({ room, disabled, onCommand, onLeave }: {
                   {seat.seatId === ownSeatId && <span className="muted"> (you)</span>}
                   {seat.host && <span className="muted"> · Host</span>}
                 </span>
-                <span className="muted">{seat.connected ? (seat.ready ? 'Ready' : 'Not ready') : 'Disconnected'}</span>
+                {seat.kind === 'bot' ? (
+                  isHost ? <button type="button" className="text-button" disabled={disabled} aria-label={`Remove ${seat.displayName}`}
+                    onClick={() => onCommand({ type: 'room.remove-bot', ...lobbyTarget, seatId: seat.seatId })}>Remove</button>
+                    : <span className="muted">Bot · Ready</span>
+                ) : <span className="muted">{seat.connected ? (seat.ready ? 'Ready' : 'Not ready') : 'Disconnected'}</span>}
               </li>
             ))}
           </ul>
+          {isHost && (
+            <button type="button" className="secondary" disabled={disabled || room.seats.length >= MAX_PLAYERS}
+              onClick={() => onCommand({ type: 'room.add-bot', ...lobbyTarget })}>Add bot</button>
+          )}
           <p>{room.spectatorCount} {room.spectatorCount === 1 ? 'spectator' : 'spectators'}</p>
         </section>
         <section className="panel" aria-labelledby="settings-heading">
@@ -101,8 +109,8 @@ export function LobbyScreen({ room, disabled, onCommand, onLeave }: {
         {ownSeat && (
           <>
             <p>{room.seats.length < MIN_PLAYERS
-              ? 'Invite at least one more player to start.'
-              : 'Everyone must confirm the current settings before the host can deal.'}</p>
+              ? 'Invite another player or add a bot to start.'
+              : 'Each human player must confirm the current settings before the host can deal.'}</p>
             <div className="actions">
               <button type="button" disabled={disabled} onClick={() => onCommand({ type: 'room.ready', ...lobbyTarget, ready: !ownSeat.ready })}>
                 {ownSeat.ready ? 'Mark not ready' : 'Confirm settings and ready up'}

@@ -24,6 +24,7 @@ export const MatchProgressSchema = z.strictObject({
 
 export const MatchOutcomeSchema = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('winner'), seatId: SeatIdSchema }),
+  z.strictObject({ kind: z.literal('bots-remaining') }),
   z.strictObject({ kind: z.literal('closed') }),
 ])
 
@@ -69,6 +70,7 @@ const publicTable = z.strictObject({
   players: z.array(z.strictObject({
     seatId: SeatIdSchema,
     displayName: z.string(),
+    kind: z.enum(['human', 'bot']),
     connected: z.boolean(),
     reconnectUntil: z.number().int().positive().nullable(),
     withdrawal: withdrawalReason.nullable(),

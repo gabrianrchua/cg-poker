@@ -14,7 +14,8 @@ export interface Guest {
   expiry: NodeJS.Timeout | undefined
 }
 
-export interface Seat {
+export interface HumanSeat {
+  readonly kind: 'human'
   readonly seatId: number
   readonly guest: Guest
   ready: boolean
@@ -22,10 +23,18 @@ export interface Seat {
   withdrawal: WithdrawalReason | null
 }
 
+export interface BotSeat {
+  readonly kind: 'bot'
+  readonly seatId: number
+  readonly displayName: string
+}
+
+export type Seat = HumanSeat | BotSeat
+
 export interface RoomHand {
   readonly handId: number
   readonly turnId: number
-  readonly names: ReadonlyMap<number, string>
+  readonly participants: ReadonlyMap<number, { displayName: string; kind: Seat['kind'] }>
   readonly state: HandState
   readonly lastAction: PlayingTable['lastAction']
   readonly settlement: HandSettlement | null
@@ -47,18 +56,27 @@ export interface Room {
   revision: number
   lobbyVersion: number
   expiry: NodeJS.Timeout | undefined
+  botTurn: { hand: RoomHand; timer: NodeJS.Timeout } | undefined
 }
 
 // Seats are stored in join order, with stable IDs for their position at the table.
-export function findSeat(room: Room, guest: Guest): Seat | undefined {
-  return room.seats.find((seat) => seat.guest === guest && seat.withdrawal === null)
+export function findSeat(room: Room, guest: Guest): HumanSeat | undefined {
+  return room.seats.find((seat): seat is HumanSeat => seat.kind === 'human' && seat.guest === guest && seat.withdrawal === null)
+}
+
+export function findHost(room: Room): HumanSeat | undefined {
+  return room.seats.find((seat): seat is HumanSeat => seat.kind === 'human' && seat.withdrawal === null)
+}
+
+export function seatDisplayName(seat: Seat): string {
+  return seat.kind === 'human' ? seat.guest.displayName : seat.displayName
 }
 
 export function canStart(room: Room, guest: Guest): boolean {
   return room.match === undefined
-    && room.seats[0]?.guest === guest
+    && findHost(room)?.guest === guest
     && room.seats.length >= MIN_PLAYERS
-    && room.seats.every((seat) => seat.ready && seat.guest.connectionId !== undefined)
+    && room.seats.every((seat) => seat.kind === 'bot' || (seat.ready && seat.guest.connectionId !== undefined))
 }
 
 export function roomStage(room: Room): RoomEntry['stage'] {
@@ -68,7 +86,7 @@ export function roomStage(room: Room): RoomEntry['stage'] {
 }
 
 export function canDealNext(room: Room): boolean {
-  return roomStage(room) === 'between-hands' && room.seats.every(({ guest }) => guest.connectionId !== undefined)
+  return roomStage(room) === 'between-hands' && room.seats.every((seat) => seat.kind === 'bot' || seat.guest.connectionId !== undefined)
 }
 
 export function retiredChips(match: RoomMatch): number {

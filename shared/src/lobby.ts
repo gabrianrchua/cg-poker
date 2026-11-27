@@ -59,6 +59,8 @@ export const LobbyCommandSchema = z.discriminatedUnion('type', [
   z.strictObject({ commandId, type: z.literal('room.leave'), ...roomTarget }),
   z.strictObject({ commandId, type: z.literal('room.settings'), ...lobbyTarget, settings: MatchSettingsSchema }),
   z.strictObject({ commandId, type: z.literal('room.ready'), ...lobbyTarget, ready: z.boolean() }),
+  z.strictObject({ commandId, type: z.literal('room.add-bot'), ...lobbyTarget }),
+  z.strictObject({ commandId, type: z.literal('room.remove-bot'), ...lobbyTarget, seatId: SeatIdSchema }),
   z.strictObject({ commandId, type: z.literal('room.start'), ...lobbyTarget }),
   z.strictObject({
     commandId, type: z.literal('table.act'), ...roomTarget,
@@ -87,6 +89,7 @@ const snapshotFields = {
   seats: z.array(z.strictObject({
     seatId: SeatIdSchema,
     displayName: DisplayNameSchema,
+    kind: z.enum(['human', 'bot']),
     host: z.boolean(),
     connected: z.boolean(),
     ready: z.boolean(),
@@ -133,6 +136,7 @@ const ackResult = z.discriminatedUnion('kind', [
 export const CommandErrorCodeSchema = z.enum([
   'invalid-command', 'guest-required', 'not-found', 'already-in-room', 'not-in-room',
   'room-full', 'seating-closed', 'player-required', 'host-required', 'stale-lobby', 'not-ready',
+  'bot-not-found',
   'stale-turn', 'illegal-action', 'hand-in-progress', 'stale-hand', 'match-finished', 'reconnect-pending',
 ])
 

@@ -5,7 +5,7 @@ import {
 } from '@cg-poker/shared'
 import { afterEach, expect, test, vi } from 'vitest'
 
-import { createDeck } from '../game-engine/index.js'
+import { createDeck, type Card } from '../game-engine/index.js'
 import { LobbyService } from './service.js'
 
 function createLobby(dealDeck = createDeck) {
@@ -161,7 +161,7 @@ test('seat IDs stay stable and the longest-seated player becomes host after a de
     expect(send('player-8', { type: 'room.enter', code, role: 'player' }).ok).toBe(true)
     expect(view('player-8')).toMatchObject({ self: { role: 'player', seatId: 0 }, spectatorCount: 0 })
     expect(view('player-1').seats.filter((seat) => seat.host)).toEqual([
-      { seatId: 1, displayName: 'player-1', host: true, connected: true, ready: false },
+      { seatId: 1, displayName: 'player-1', kind: 'human', host: true, connected: true, ready: false },
     ])
   } finally {
     lobby.dispose()
@@ -193,13 +193,105 @@ test('a seat can reconnect during its grace period, and spectators alone do not 
     lobby.disconnect('restored')
     vi.advanceTimersByTime(60_000)
     expect(view('player').seats).toEqual([
-      { seatId: 1, displayName: 'Lee', host: true, connected: true, ready: false },
+      { seatId: 1, displayName: 'Lee', kind: 'human', host: true, connected: true, ready: false },
     ])
     expect(lobby.connect('too-late', credential).guest).toBeNull()
     lobby.disconnect('player')
     vi.advanceTimersByTime(15 * 60_000)
     expect(snapshots.get('watcher')).toBeNull()
     expect(send('watcher', { type: 'room.inspect', code })).toMatchObject({ ok: false, code: 'not-found' })
+  } finally {
+    lobby.dispose()
+  }
+})
+
+test('the human host manages bot seats and roster changes invalidate human readiness', () => {
+  const { lobby, send, guest, view } = createLobby()
+  try {
+    guest('host')
+    guest('player')
+    send('host', { type: 'room.create' })
+    const { code } = view()
+    const target = (connection = 'host') => ({ code, lobbyVersion: view(connection).lobbyVersion })
+    const firstBot = { type: 'room.add-bot', ...target() } as const
+    const commandId = randomUUID()
+    expect(send('host', firstBot, commandId).ok).toBe(true)
+    expect(send('host', firstBot, commandId).ok).toBe(true)
+    expect(view().seats).toHaveLength(2)
+    expect(send('player', { type: 'room.enter', code, role: 'player' }).ok).toBe(true)
+    expect(send('player', { type: 'room.add-bot', ...target() })).toMatchObject({ ok: false, code: 'host-required' })
+    expect(send('host', { type: 'room.remove-bot', ...target(), seatId: 2 })).toMatchObject({ ok: false, code: 'bot-not-found' })
+    expect(send('player', { type: 'room.ready', ...target(), ready: true }).ok).toBe(true)
+    expect(send('host', { type: 'room.leave', code }).ok).toBe(true)
+    expect(view('player').seats).toMatchObject([
+      { seatId: 1, kind: 'bot', host: false, ready: true },
+      { seatId: 2, kind: 'human', host: true, ready: false },
+    ])
+
+    const remove = { type: 'room.remove-bot', ...target('player'), seatId: 1 } as const
+    expect(send('player', { type: 'room.ready', ...target('player'), ready: true }).ok).toBe(true)
+    expect(send('player', remove).ok).toBe(true)
+    expect(send('player', remove)).toMatchObject({ ok: false, code: 'stale-lobby' })
+    expect(view('player').seats).toMatchObject([{ kind: 'human', ready: false }])
+
+    for (let count = 0; count < 7; count++) {
+      expect(send('player', { type: 'room.add-bot', ...target('player') }).ok).toBe(true)
+    }
+    expect(send('player', { type: 'room.add-bot', ...target('player') })).toMatchObject({ ok: false, code: 'room-full' })
+    expect(send('host', { type: 'room.enter', code, role: 'player' })).toMatchObject({ ok: false, code: 'room-full' })
+  } finally {
+    lobby.dispose()
+  }
+})
+
+test('a bot takes its turn and settles the final payouts when the last human busts', () => {
+  vi.useFakeTimers()
+  const openingCards: Card[] = [
+    { rank: 14, suit: 'clubs' }, { rank: 14, suit: 'hearts' }, { rank: 4, suit: 'hearts' },
+    { rank: 13, suit: 'diamonds' }, { rank: 13, suit: 'spades' }, { rank: 3, suit: 'diamonds' },
+    { rank: 5, suit: 'clubs' }, { rank: 13, suit: 'hearts' }, { rank: 13, suit: 'clubs' }, { rank: 9, suit: 'hearts' },
+    { rank: 6, suit: 'clubs' }, { rank: 9, suit: 'spades' }, { rank: 7, suit: 'clubs' }, { rank: 2, suit: 'clubs' },
+  ]
+  const { lobby, send, guest, view } = createLobby(() => [
+    ...openingCards,
+    ...createDeck().filter((card) => !openingCards.some(({ rank, suit }) => card.rank === rank && card.suit === suit)),
+  ])
+  try {
+    guest('host')
+    guest('watcher')
+    send('host', { type: 'room.create' })
+    const { code } = view()
+    const target = () => ({ code, lobbyVersion: view().lobbyVersion })
+    const settings = { startingStack: 10, smallBlind: 5, bigBlind: 10 }
+    expect(send('host', { type: 'room.settings', ...target(), settings }).ok).toBe(true)
+    for (let count = 0; count < 2; count++) expect(send('host', { type: 'room.add-bot', ...target() }).ok).toBe(true)
+    expect(send('host', { type: 'room.ready', ...target(), ready: true }).ok).toBe(true)
+    expect(send('host', { type: 'room.start', ...target() }).ok).toBe(true)
+    expect(send('host', { type: 'room.remove-bot', ...target(), seatId: 1 })).toMatchObject({ ok: false, code: 'seating-closed' })
+
+    const act = { type: 'table.act', code, handId: 1 } as const
+    expect(send('host', { ...act, turnId: 1, action: { kind: 'all-in' } }).ok).toBe(true)
+    vi.advanceTimersByTime(400)
+    expect(send('watcher', { type: 'room.enter', code, role: 'spectator' }).ok).toBe(true)
+    expect(view('watcher')).toMatchObject({ stage: 'playing', self: { role: 'spectator' }, table: { turn: { seatId: 1, turnId: 2 } } })
+    expect(JSON.stringify(view('watcher'))).not.toContain('holeCards')
+    expect(send('host', { ...act, turnId: 2, action: { kind: 'fold' } })).toMatchObject({ ok: false, code: 'illegal-action' })
+    vi.advanceTimersByTime(250)
+
+    const result = view('watcher')
+    expect(result).toMatchObject({
+      stage: 'finished', outcome: { kind: 'bots-remaining' },
+      match: { totalChips: 30, retiredChips: 0, exits: [{ seatId: 0, reason: 'busted' }] },
+      table: {
+        lastAction: { seatId: 1, action: { kind: 'call' } },
+        players: [{ stack: 0 }, { kind: 'bot', stack: 15 }, { kind: 'bot', stack: 15 }],
+        pots: [{ chips: 30, awards: expect.arrayContaining([{ seatId: 1, chips: 15 }, { seatId: 2, chips: 15 }]) }],
+      },
+    })
+    expect(view().self).toEqual({ role: 'spectator' })
+    expect(send('host', { type: 'table.deal-next', code, handId: 1 })).toMatchObject({ ok: false, code: 'player-required' })
+    vi.advanceTimersByTime(10_000)
+    expect(view('watcher')).toBe(result)
   } finally {
     lobby.dispose()
   }

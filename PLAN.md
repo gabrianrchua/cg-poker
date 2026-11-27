@@ -65,6 +65,6 @@ All eight Playwright tests passed across dev and production, and all four passed
 - **Public room discovery.** Let players choose whether their room appears in a public list or stays private and accessible by link or code. Use `../cg-filipino-mahjong` as the reference for the visibility controls and public list.
 - **Shorter room codes.** Target six-character codes for easier manual entry. Keep the alphabet easy to read and continue checking that new codes are unique among active rooms.
 - **Theming.** Use a more neutral background and panel colors with green accents. Check card, text, and button contrast on phones and desktops.
-- **Bots.** Give a bot the information a player is allowed to see, and submit its decisions through the same legal action path.
+- [x] **Basic bots.** Hosts can fill open seats with bots before the first deal. Bots use their own hole cards, public betting information, and legal actions, then submit through the same action path as humans. The current hand settles before the session ends if only bots remain.
 - **Bot takeover.** Transfer control between hands and preserve the bot seat’s stack. Send private state to the new player only after the transfer commits.
 - **Late seating.** First decide how a new stack enters an elimination match and how to handle blinds and eligibility. Then add seating at a hand boundary.

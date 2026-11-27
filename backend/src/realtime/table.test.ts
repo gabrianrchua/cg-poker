@@ -305,6 +305,45 @@ async function tableGuests(server: HttpServer, count: number) {
   return { players, watcher }
 }
 
+test('a timed bot action reaches the host and spectator through the live table snapshots', async () => {
+  const server = wireServer()
+  try {
+    const { players, watcher } = await tableGuests(server.http, 1)
+    const [host] = players
+    const code = await seatRoom(players, watcher)
+    expect(await host!.command({ type: 'room.add-bot', code, lobbyVersion: host!.view().lobbyVersion })).toMatchObject({ ok: true })
+    const target = { code, lobbyVersion: host!.view().lobbyVersion }
+    expect(await host!.command({ type: 'room.ready', ...target, ready: true })).toMatchObject({ ok: true })
+    expect(await host!.command({ type: 'room.start', ...target })).toMatchObject({ ok: true })
+    await watcher.poll()
+
+    const first = watcher.view()
+    if (first.stage === 'playing' && first.table.turn.seatId === 0 && first.table.lastAction === null) {
+      expect(await host!.command({ type: 'table.act', ...turnTarget(first), action: { kind: 'call' } })).toMatchObject({ ok: true })
+    }
+    let observed = watcher.view()
+    while (observed.stage === 'playing' && observed.table.lastAction?.seatId !== 1) {
+      await watcher.poll()
+      observed = watcher.view()
+    }
+    expect(observed).toMatchObject({
+      self: { role: 'spectator' },
+      table: {
+        lastAction: { seatId: 1 },
+        players: [{ kind: 'human' }, { kind: 'bot', displayName: 'Bot 1', reconnectUntil: null }],
+      },
+    })
+    let hostView = host!.view()
+    while (hostView.stage === 'playing' && hostView.table.lastAction?.seatId !== 1) {
+      await host!.poll()
+      hostView = host!.view()
+    }
+    expect(hostView).toMatchObject({ self: { role: 'player', seatId: 0 }, table: { lastAction: { seatId: 1 } } })
+  } finally {
+    await server.close()
+  }
+})
+
 test('two players finish a match by elimination and the watcher sees the same result', async () => {
   const openingCards: readonly Card[] = [
     { rank: 14, suit: 'clubs' }, { rank: 13, suit: 'hearts' },
