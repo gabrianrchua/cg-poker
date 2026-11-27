@@ -39,7 +39,7 @@ a {
   color: var(--accent);
 }
 
-button, input {
+button, input, select {
   min-height: 2.75rem;
   min-width: 0;
   border-radius: 0.4rem;
@@ -69,12 +69,12 @@ button.secondary, .text-button {
   text-underline-offset: 0.2em;
 }
 
-button:disabled, input:disabled {
+button:disabled, input:disabled, select:disabled {
   opacity: 0.6;
   cursor: default;
 }
 
-input {
+input, select {
   width: 100%;
   border: 1px solid var(--border);
   padding: 0.5rem 0.7rem;
@@ -154,6 +154,15 @@ input {
 
 .invite-link {
   width: 100%;
+}
+
+.visibility-field {
+  display: grid;
+  gap: 0.25rem;
+}
+
+.invite .actions {
+  align-items: end;
 }
 
 .seat-list, .settings-summary {

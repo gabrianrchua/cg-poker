@@ -1,7 +1,7 @@
 import {
   LAST_LATE_SEATING_HAND, MAX_PLAYERS, MIN_PLAYERS,
   type LateEntry, type LobbyAcknowledgement, type MatchExit, type MatchOutcome, type MatchSettings,
-  type PlayingTable, type RoomEntry, type WithdrawalReason,
+  type PlayingTable, type RoomEntry, type RoomVisibility, type WithdrawalReason,
 } from '@cg-poker/shared'
 
 import type { HandSettlement, HandState } from '../game-engine/index.js'
@@ -69,6 +69,7 @@ interface SeatReservation {
 
 export interface Room {
   readonly code: string
+  visibility: RoomVisibility
   readonly seats: Seat[]
   readonly spectators: Set<Guest>
   readonly reservations: Map<number, SeatReservation>

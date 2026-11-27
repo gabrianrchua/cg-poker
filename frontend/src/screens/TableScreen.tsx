@@ -274,7 +274,7 @@ export function TableScreen({ room, disabled, onCommand, onLeave }: {
           </ul>
         </section>
       )}
-      <RoomInvite key={room.code} code={room.code} />
+      <RoomInvite key={room.code} room={room} disabled={disabled} onCommand={onCommand} />
       <button type="button" className="text-button" disabled={disabled} onClick={leave}>Leave room</button>
     </div>
   )

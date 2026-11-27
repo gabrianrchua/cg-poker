@@ -65,7 +65,7 @@ export function LobbyScreen({ room, disabled, onCommand, onLeave }: {
 
   return (
     <div className="lobby">
-      <RoomInvite key={room.code} code={room.code} />
+      <RoomInvite key={room.code} room={room} disabled={disabled} onCommand={onCommand} />
       <div className="panel-grid">
         <section className="panel" aria-labelledby="seats-heading">
           <h2 id="seats-heading">Players <span className="muted">{room.seats.length}/{MAX_PLAYERS}</span></h2>

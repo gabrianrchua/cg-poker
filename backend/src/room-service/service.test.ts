@@ -12,7 +12,7 @@ function createLobby(dealDeck = createDeck) {
   const snapshots = new Map<string, RoomSnapshot | null>()
   const lobby = new LobbyService((connection, snapshot) => {
     snapshots.set(connection, RoomSnapshotSchema.nullable().parse(snapshot))
-  }, dealDeck, () => 0)
+  }, { dealDeck, chooseButton: () => 0 })
 
   function send(connection: string, input: LobbyCommandInput, commandId = randomUUID()) {
     const command = LobbyCommandSchema.parse({ ...input, commandId })

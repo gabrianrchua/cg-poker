@@ -3,13 +3,13 @@ import { useCallback, useEffect, useState } from 'react'
 
 import { useLobbyConnection } from './realtime/useLobbyConnection'
 import { readRoute, roomPath } from './routes'
-import { GuestNameForm, HomeScreen } from './screens/HomeScreen'
+import { GuestNameForm, HomeScreen, PublicRoomList } from './screens/HomeScreen'
 import { LobbyScreen } from './screens/LobbyScreen'
 import { RoomEntryScreen } from './screens/RoomEntryScreen'
 import { TableScreen } from './screens/TableScreen'
 
 export function App() {
-  const { status, guest, room, send } = useLobbyConnection()
+  const { status, guest, room, publicRooms, send } = useLobbyConnection()
   const [path, setPath] = useState(window.location.pathname)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -100,8 +100,14 @@ export function App() {
       ) : (
         <HomeScreen
           displayName={guest.displayName} disabled={disabled}
-          onCreate={() => void command({ type: 'room.create' })}
+          onCreate={(visibility) => void command({ type: 'room.create', visibility })}
           onOpenRoom={(code) => navigate(roomPath(code))}
+        />
+      )}
+      {!room && route.kind === 'home' && (
+        <PublicRoomList
+          rooms={publicRooms} disabled={disabled || !guest} needsName={!guest}
+          onEnter={(code, role) => void command({ type: 'room.enter', code, role, publicOnly: true })}
         />
       )}
     </main>

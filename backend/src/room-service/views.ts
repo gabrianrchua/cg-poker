@@ -1,9 +1,9 @@
-import type { RoomEntry, RoomSnapshot, SettledTable } from '@cg-poker/shared'
+import { MAX_PLAYERS, type PublicRoom, type RoomEntry, type RoomSnapshot, type SettledTable } from '@cg-poker/shared'
 
 import { getLegalActions } from '../game-engine/index.js'
 import {
   canDealNext, canStart, findHost, findReservation, findSeat, freeSeatId, lateSeatingOpen, retiredChips, roomStage,
-  seatDisplayName, totalChips, type Guest, type Room,
+  seatDisplayName, totalChips, type BotSeat, type Guest, type Room,
 } from './model.js'
 
 function projectLateSeating(room: Room, guest: Guest): RoomEntry['lateSeating'] {
@@ -18,17 +18,40 @@ function projectLateSeating(room: Room, guest: Guest): RoomEntry['lateSeating'] 
   return { status: freeSeatId(room) === undefined ? 'full' : 'open', startingStack }
 }
 
+function occupiedSeatCount(room: Room): number {
+  return room.seats.length + Array.from(room.reservations.values()).filter(({ kind }) => kind === 'late-seat').length
+}
+
+function availableBots(room: Room) {
+  return room.seats.filter((seat): seat is BotSeat => seat.kind === 'bot' && !room.reservations.has(seat.seatId))
+}
+
+export function projectPublicRoom(room: Room): PublicRoom | undefined {
+  if (room.visibility !== 'public') return undefined
+  const host = findHost(room)
+  const stage = roomStage(room)
+  if (!host || stage === 'finished') return undefined
+
+  const playerCount = occupiedSeatCount(room)
+  return {
+    code: room.code,
+    hostName: host.guest.displayName,
+    stage,
+    playerCount,
+    openSeatCount: !room.match || lateSeatingOpen(room.match) ? MAX_PLAYERS - playerCount : 0,
+    takeoverSeatCount: availableBots(room).length,
+  }
+}
+
 export function projectRoomEntry(room: Room, guest: Guest): RoomEntry {
   const stage = roomStage(room)
-  const reservedVacancies = Array.from(room.reservations.values()).filter(({ kind }) => kind === 'late-seat').length
   return {
     code: room.code,
     stage,
-    playerCount: room.seats.length + reservedVacancies,
+    playerCount: occupiedSeatCount(room),
     lateSeating: projectLateSeating(room, guest),
     takeoverSeats: stage === 'finished' || room.match?.eliminatedGuests.has(guest) ? []
-      : room.seats.flatMap((seat) => seat.kind === 'bot' && !room.reservations.has(seat.seatId)
-      ? [{ seatId: seat.seatId, displayName: seat.displayName }] : []),
+      : availableBots(room).map((seat) => ({ seatId: seat.seatId, displayName: seat.displayName })),
   }
 }
 
@@ -40,6 +63,7 @@ export function projectRoom(room: Room, guest: Guest): RoomSnapshot {
 
   const common = {
     code: room.code,
+    visibility: room.visibility,
     revision: room.revision,
     lobbyVersion: room.lobbyVersion,
     settings: { ...room.settings },

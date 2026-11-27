@@ -51,11 +51,18 @@ const version = z.number().int().nonnegative()
 const roomTarget = { code: RoomCodeSchema }
 const lobbyTarget = { ...roomTarget, lobbyVersion: version }
 
+export const RoomVisibilitySchema = z.enum(['private', 'public'])
+export type RoomVisibility = z.infer<typeof RoomVisibilitySchema>
+
 export const LobbyCommandSchema = z.discriminatedUnion('type', [
   z.strictObject({ commandId, type: z.literal('session.bootstrap'), displayName: DisplayNameSchema }),
-  z.strictObject({ commandId, type: z.literal('room.create') }),
+  z.strictObject({ commandId, type: z.literal('room.create'), visibility: RoomVisibilitySchema.optional() }),
+  z.strictObject({ commandId, type: z.literal('room.set-visibility'), ...roomTarget, visibility: RoomVisibilitySchema }),
   z.strictObject({ commandId, type: z.literal('room.inspect'), ...roomTarget }),
-  z.strictObject({ commandId, type: z.literal('room.enter'), ...roomTarget, role: z.enum(['player', 'spectator']) }),
+  z.strictObject({
+    commandId, type: z.literal('room.enter'), ...roomTarget,
+    role: z.enum(['player', 'spectator']), publicOnly: z.literal(true).optional(),
+  }),
   z.strictObject({ commandId, type: z.literal('room.leave'), ...roomTarget, expectedRole: z.enum(['player', 'spectator']).optional() }),
   z.strictObject({ commandId, type: z.literal('room.settings'), ...lobbyTarget, settings: MatchSettingsSchema }),
   z.strictObject({ commandId, type: z.literal('room.ready'), ...lobbyTarget, ready: z.boolean() }),
@@ -84,17 +91,31 @@ const lateSeating = z.strictObject({
   status: z.enum(['open', 'full', 'closed', 'ineligible', 'reserved']),
   startingStack: chipCount.min(2),
 }).nullable()
+const seatCount = z.number().int().min(0).max(MAX_PLAYERS)
+
+const publicRoom = z.strictObject({
+  code: RoomCodeSchema,
+  hostName: DisplayNameSchema,
+  stage: stage.exclude(['finished']),
+  playerCount: seatCount,
+  openSeatCount: seatCount,
+  takeoverSeatCount: seatCount,
+})
+
+export const PublicRoomsSchema = z.array(publicRoom)
+export type PublicRoom = z.infer<typeof publicRoom>
 
 export const RoomEntrySchema = z.strictObject({
   code: RoomCodeSchema,
   stage,
-  playerCount: z.number().int().min(0).max(MAX_PLAYERS),
+  playerCount: seatCount,
   takeoverSeats: z.array(namedSeat).max(MAX_PLAYERS),
   lateSeating,
 })
 
 const snapshotFields = {
   code: RoomCodeSchema,
+  visibility: RoomVisibilitySchema,
   revision: version,
   lobbyVersion: version,
   settings: MatchSettingsSchema,
@@ -185,5 +206,6 @@ export interface ClientToServerEvents {
 
 export interface ServerToClientEvents {
   'session.state': (guest: GuestIdentity | null) => void
+  'lobby.rooms': (rooms: PublicRoom[]) => void
   'room.snapshot': (update: z.infer<typeof RoomUpdateSchema>) => void
 }

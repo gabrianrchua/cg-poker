@@ -6,7 +6,9 @@ All chips are virtual and have no cash value. There are no deposits, purchases, 
 
 ## Start a table
 
-One person creates a room and shares its link or code. Players enter a display name and take a seat. Before the first deal, the host can use **Add bot** to fill an open seat or remove a bot to free one. Bots start with the same chips as everyone else and are automatically ready. Human players agree on the starting stack and blinds, the forced bets at the start of each hand, and confirm the settings before the host deals. The blinds stay the same for the match.
+One person creates a room and chooses its visibility. **Private** is the default. Share the link or code to invite people to a private room. A **Public** room appears on the home screen with the host’s display name and seat availability. After picking a display name, guests can join or watch directly from the list. The host can change visibility from the room invite panel during the match. Finished matches leave the list.
+
+Before the first deal, the host can use **Add bot** to fill an open seat or remove a bot to free one. Bots start with the same chips as everyone else and are automatically ready. Human players agree on the starting stack and blinds, the forced bets at the start of each hand, and confirm the settings before the host deals. The blinds stay the same for the match.
 
 ## Play a hand
 
@@ -22,7 +24,7 @@ If you leave or your seat expires without a replacement during a hand, the game 
 
 ## Watch a table
 
-Use the room link or code and choose **Watch**. You can follow the live board, chip stacks, bets, pots, and results. You see players’ private cards only when the game reveals them to the whole table.
+Choose **Watch** from the public room list or open a room link or code. You can follow the live board, chip stacks, bets, pots, and results. You see players’ private cards only when the game reveals them to the whole table.
 
 An unseated guest can take over an available bot from the invite screen or while watching. During a hand, the guest can reserve a seat. The bot finishes the hand and the guest takes its place for the next deal if the bot has chips and the match continues. The guest inherits the seat’s stack and position and gets private cards starting with the next hand. Players who bust stay out of that match.
 
@@ -59,7 +61,7 @@ npx playwright install chromium
 npm run test:e2e
 ```
 
-Playwright starts both modes and checks the health endpoint, WebSocket upgrade, a two-player match, bot play and takeovers, late seating, a three-way all-in with a side pot, and an eight-seat table with a ninth guest watching. The browser cases also check keyboard play, card labels, payouts, and mobile and desktop layouts. The runner needs Chromium and free localhost ports 3000, 3001, and 5173.
+Playwright starts both modes and checks the health endpoint, WebSocket upgrade, public room discovery, a two-player match, bot play and takeovers, late seating, a three-way all-in with a side pot, and an eight-seat table with a ninth guest watching. The browser cases also check keyboard play, card labels, payouts, and mobile and desktop layouts. The runner needs Chromium and free localhost ports 3000, 3001, and 5173.
 
 To smoke-test the production build behind a local HTTPS proxy, run the following command with OpenSSL installed and ports 3001 and 3443 free. The test generates a temporary self-signed certificate for the loopback proxy. It verifies that the app upgrades to `wss:` and that independent browsers can open a direct HTTPS invite.
 

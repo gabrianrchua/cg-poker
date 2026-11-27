@@ -4,9 +4,9 @@ import type { Socket } from 'node:net'
 import { Duplex } from 'node:stream'
 
 import {
-  LobbyAcknowledgementSchema, RoomUpdateSchema,
+  LobbyAcknowledgementSchema, PublicRoomsSchema, RoomUpdateSchema,
   type BettingAction, type ClientToServerEvents, type LobbyCommandInput, type MatchSettings,
-  type RoomSnapshot, type ServerToClientEvents,
+  type PublicRoom, type RoomSnapshot, type ServerToClientEvents,
 } from '@cg-poker/shared'
 import { Server } from 'socket.io'
 import { expect, test } from 'vitest'
@@ -49,6 +49,7 @@ async function connect(server: HttpServer, credential?: string) {
   const { sid } = JSON.parse(open.slice(1)) as { sid: string }
   let sequence = 0
   let snapshot: RoomSnapshot | null = null
+  let publicRooms: PublicRoom[] | undefined
   let lastAck = 0
 
   async function poll() {
@@ -56,6 +57,7 @@ async function connect(server: HttpServer, credential?: string) {
     for (const packet of packets) {
       if (!packet.startsWith('42')) continue
       const [event, payload] = JSON.parse(packet.slice(2)) as [string, unknown]
+      if (event === 'lobby.rooms') publicRooms = PublicRoomsSchema.parse(payload)
       if (event !== 'room.snapshot') continue
       const update = RoomUpdateSchema.parse(payload)
       expect(update.sequence).toBeGreaterThan(sequence)
@@ -82,11 +84,15 @@ async function connect(server: HttpServer, credential?: string) {
   expect(handshake.some((packet) => packet.startsWith('40'))).toBe(true)
   let session = handshake.find((packet) => packet.startsWith('42["session.state",'))
   while (!session) session = (await poll()).find((packet) => packet.startsWith('42["session.state",'))
+  while (!publicRooms) await poll()
   const [, guest] = JSON.parse(session.slice(2)) as [string, unknown]
   expect(guest !== null).toBe(credential !== undefined)
   return {
     poll,
     command,
+    publicRooms() {
+      return publicRooms!
+    },
     async disconnect() {
       expect(await request(server, 'POST', sid, '41')).toBe('ok')
     },
@@ -162,6 +168,64 @@ async function act(players: readonly Client[], watcher: Client, action: BettingA
   expect(await actor.command({ type: 'table.act', ...turnTarget(current), action })).toMatchObject({ ok: true })
   await watcher.poll()
 }
+
+test('the public lobby updates live, respects host visibility, and removes completed matches', async () => {
+  const server = wireServer()
+  try {
+    const [host, player, watcher, observer] = await Promise.all(Array.from({ length: 4 }, () => connect(server.http)))
+    await bootstrap(host!, 'Sam')
+    await bootstrap(player!, 'Lee')
+    await bootstrap(watcher!, 'Alex')
+
+    expect(await host!.command({ type: 'room.create' })).toMatchObject({ ok: true })
+    const { code, visibility } = host!.view()
+    expect(visibility).toBe('private')
+    expect((await connect(server.http)).publicRooms()).toEqual([])
+    const join = { type: 'room.enter', code, role: 'player' } as const
+    expect(await player!.command({ ...join, publicOnly: true })).toMatchObject({ ok: false, code: 'not-found' })
+    expect(await player!.command(join)).toMatchObject({ ok: true })
+    const publish = { type: 'room.set-visibility', code, visibility: 'public' } as const
+    expect(await player!.command(publish)).toMatchObject({ ok: false, code: 'host-required' })
+    expect(await host!.command(publish)).toMatchObject({ ok: true })
+
+    const waiting = { code, hostName: 'Sam', stage: 'waiting', playerCount: 2, openSeatCount: 6, takeoverSeatCount: 0 }
+    await observer!.poll()
+    expect(observer!.publicRooms()).toEqual([waiting])
+    expect((await connect(server.http)).publicRooms()).toEqual([waiting])
+    const watch = { type: 'room.enter', code, role: 'spectator', publicOnly: true } as const
+    expect(await watcher!.command(watch)).toMatchObject({ ok: true })
+    expect(watcher!.view().self).toEqual({ role: 'spectator' })
+    expect(await watcher!.command({ ...publish, visibility: 'private' })).toMatchObject({ ok: false, code: 'host-required' })
+
+    const players = [host!, player!]
+    await startRoom(players, watcher!, code)
+    await observer!.poll()
+    expect(observer!.publicRooms()).toEqual([{ ...waiting, stage: 'playing' }])
+    const hide = { ...publish, visibility: 'private' } as const
+    expect(await host!.command(hide)).toMatchObject({ ok: true })
+    await observer!.poll()
+    expect(observer!.publicRooms()).toEqual([])
+    await bootstrap(observer!, 'Jo')
+    expect(await observer!.command(watch)).toMatchObject({ ok: false, code: 'not-found' })
+
+    expect(await host!.command(publish)).toMatchObject({ ok: true })
+    await observer!.poll()
+    expect(await observer!.command({ ...join, publicOnly: true })).toMatchObject({ ok: true })
+    expect(observer!.view()).toMatchObject({ self: { role: 'spectator' }, lateSeating: { status: 'reserved' } })
+    expect(observer!.publicRooms()).toEqual([{ ...waiting, stage: 'playing', playerCount: 3, openSeatCount: 5 }])
+    expect(await observer!.command({ type: 'room.cancel-late-seat', code })).toMatchObject({ ok: true })
+
+    await watcher!.poll()
+    await act(players, watcher!, { kind: 'fold' })
+    expect(watcher!.publicRooms()).toEqual([{ ...waiting, stage: 'between-hands' }])
+    expect(await player!.command({ type: 'room.leave', code })).toMatchObject({ ok: true })
+    await watcher!.poll()
+    expect(watcher!.view().stage).toBe('finished')
+    expect(watcher!.publicRooms()).toEqual([])
+  } finally {
+    await server.close()
+  }
+})
 
 test('Socket.IO delivers only the owner’s cards and legal options until a contested reveal, including on reconnect', async () => {
   const server = wireServer()

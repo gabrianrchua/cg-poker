@@ -63,6 +63,37 @@ async function readyAll(players: readonly Page[]) {
   }))
 }
 
+test('guests can join or watch a public room from the live home list', async ({ openGuest }) => {
+  const [host, player, watcher] = await Promise.all([openGuest(), openGuest(), openGuest()] as const)
+  await Promise.all([host.goto('/'), player.goto('/'), watcher.goto('/')])
+  await continueAs(host, 'Sam')
+  await expect(host.getByLabel('Room visibility')).toHaveValue('private')
+  await host.getByLabel('Room visibility').selectOption('public')
+  await host.getByRole('button', { name: 'Create room' }).click()
+  await expect(host).toHaveURL(/\/room\/[A-Z2-9]{8}$/u)
+  const invite = host.url()
+  const code = new URL(invite).pathname.split('/').at(-1)!
+  const listing = (page: Page) => page.getByRole('region', { name: 'Public rooms' }).getByRole('listitem').filter({ hasText: code })
+
+  await expect(listing(player)).toContainText('Sam’s table')
+  await expect(listing(player).getByRole('button', { name: 'Join' })).toBeDisabled()
+  await continueAs(player, 'Lee')
+  await listing(player).getByRole('button', { name: 'Join' }).click()
+  await expect(player).toHaveURL(invite)
+  await expect(player.getByRole('heading', { name: 'Players 2/8' })).toBeVisible()
+  await expect(player.getByLabel('Room visibility')).toHaveCount(0)
+  await expect(listing(watcher)).toContainText('2/8 seats taken or reserved')
+
+  await host.getByLabel('Room visibility').selectOption('private')
+  await expect(listing(watcher)).toHaveCount(0)
+  await expect(player.getByText('Private room', { exact: true })).toBeVisible()
+  await host.getByLabel('Room visibility').selectOption('public')
+  await continueAs(watcher, 'Alex')
+  await listing(watcher).getByRole('button', { name: 'Watch' }).click()
+  await expect(watcher).toHaveURL(invite)
+  await expect(watcher.getByText('You’re watching this room.')).toBeVisible()
+})
+
 test('a host can fill a seat with a bot and play a hand while a guest watches', async ({ openGuest }) => {
   const [host, watcher] = await Promise.all([openGuest(), openGuest()] as const)
   const invite = await openRoom(host, 'Sam')

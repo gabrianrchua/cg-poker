@@ -1,12 +1,14 @@
 import {
   GuestIdentitySchema,
   LobbyAcknowledgementSchema,
+  PublicRoomsSchema,
   RoomUpdateSchema,
   SocketAuthSchema,
   type ClientToServerEvents,
   type GuestIdentity,
   type LobbyAcknowledgement,
   type LobbyCommandInput,
+  type PublicRoom,
   type RoomSnapshot,
   type ServerToClientEvents,
 } from '@cg-poker/shared'
@@ -45,6 +47,7 @@ export function useLobbyConnection() {
   const [status, setStatus] = useState<ConnectionStatus>('connecting')
   const [guest, setGuest] = useState<GuestIdentity | null>(null)
   const [room, setRoom] = useState<RoomSnapshot | null>(null)
+  const [publicRooms, setPublicRooms] = useState<PublicRoom[] | null>(null)
 
   useEffect(() => {
     const socket: LobbySocket = io({ autoConnect: false, auth: { reconnectCredential: readCredential() } })
@@ -71,9 +74,15 @@ export function useLobbyConnection() {
       setRoom(update.data.room)
     })
 
+    socket.on('lobby.rooms', (value) => {
+      const rooms = PublicRoomsSchema.safeParse(value)
+      if (rooms.success) setPublicRooms(rooms.data)
+    })
+
     socket.on('disconnect', () => {
       lastSequence = 0
       setRoom(null)
+      setPublicRooms(null)
       setStatus(socket.active ? 'reconnecting' : 'disconnected')
     })
     socket.on('connect_error', () => setStatus(socket.active ? 'reconnecting' : 'disconnected'))
@@ -110,5 +119,5 @@ export function useLobbyConnection() {
     return result
   }, [])
 
-  return { status, guest, room, send }
+  return { status, guest, room, publicRooms, send }
 }

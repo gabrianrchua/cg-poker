@@ -10,7 +10,9 @@ import {
   type GuestIdentity,
   type LobbyAcknowledgement,
   type LobbyCommand,
+  type PublicRoom,
   type RoomSnapshot,
+  type RoomVisibility,
   type WithdrawalReason,
 } from '@cg-poker/shared'
 
@@ -24,7 +26,7 @@ import {
   retiredChips, seatDisplayName, totalChips,
   type BotSeat, type Guest, type HumanSeat, type ReplacementProposal, type Room, type RoomHand, type RoomMatch, type Seat,
 } from './model.js'
-import { projectRoom, projectRoomEntry } from './views.js'
+import { projectPublicRoom, projectRoom, projectRoomEntry } from './views.js'
 
 const SEAT_RECONNECT_MS = 60_000
 const IDLE_ROOM_MS = 15 * 60_000
@@ -32,6 +34,12 @@ const COMMAND_HISTORY_LIMIT = 128
 const BOT_THINK_MS = 650
 
 const updated = { ok: true, result: { kind: 'updated' } } as const satisfies LobbyAcknowledgement
+
+interface LobbyOptions {
+  dealDeck?: () => readonly Card[]
+  chooseButton?: (upperBound: number) => number
+  onPublicRoomChange?: (code: string, summary: PublicRoom | undefined) => void
+}
 
 function rejected(code: CommandErrorCode, message: string): LobbyAcknowledgement {
   return { ok: false, code, message }
@@ -51,15 +59,16 @@ export class LobbyService {
   readonly #sendSnapshot: (connectionId: string, snapshot: RoomSnapshot | null) => void
   readonly #dealDeck: () => readonly Card[]
   readonly #chooseButton: (upperBound: number) => number
+  readonly #onPublicRoomChange: LobbyOptions['onPublicRoomChange']
 
   constructor(
     sendSnapshot: (connectionId: string, snapshot: RoomSnapshot | null) => void,
-    dealDeck = () => shuffleDeck(randomInt),
-    chooseButton: (upperBound: number) => number = randomInt,
+    { dealDeck = () => shuffleDeck(randomInt), chooseButton = randomInt, onPublicRoomChange }: LobbyOptions = {},
   ) {
     this.#sendSnapshot = sendSnapshot
     this.#dealDeck = dealDeck
     this.#chooseButton = chooseButton
+    this.#onPublicRoomChange = onPublicRoomChange
   }
 
   connect(connectionId: string, credential?: string): { guest: GuestIdentity | null; previousConnectionId?: string } {
@@ -157,7 +166,7 @@ export class LobbyService {
       case 'session.bootstrap':
         return sessionAcknowledgement(guest)
       case 'room.create':
-        return this.#createRoom(guest)
+        return this.#createRoom(guest, command.visibility ?? 'private')
       case 'room.inspect': {
         const room = this.#rooms.get(command.code)
         return room
@@ -165,7 +174,7 @@ export class LobbyService {
           : rejected('not-found', 'This room is unavailable. Check the invite or ask the host for a new one.')
       }
       case 'room.enter':
-        return this.#enterRoom(guest, command.code, command.role)
+        return this.#enterRoom(guest, command)
       case 'room.takeover':
         return this.#requestTakeover(guest, command.code, command.seatId)
     }
@@ -175,6 +184,16 @@ export class LobbyService {
     this.#expireDueSeats(room)
 
     const seat = findSeat(room, guest)
+    if (command.type === 'room.set-visibility') {
+      if (!seat || findHost(room) !== seat) return rejected('host-required', 'Only the host can change room visibility.')
+      if (room.match?.outcome) return rejected('match-finished', 'This match has ended.')
+      if (room.visibility !== command.visibility) {
+        room.visibility = command.visibility
+        this.#publish(room)
+      }
+      return updated
+    }
+
     if (command.type === 'room.leave') {
       if (command.expectedRole === 'spectator' && seat) {
         return rejected('seat-changed', 'You now have a seat. Confirm leaving as a player to give it up.')
@@ -402,7 +421,7 @@ export class LobbyService {
     match.exits.push({ seatId, displayName: seatDisplayName(seat), reason, retiredChips: chips })
   }
 
-  #createRoom(guest: Guest): LobbyAcknowledgement {
+  #createRoom(guest: Guest, visibility: RoomVisibility): LobbyAcknowledgement {
     if (guest.room) return rejected('already-in-room', 'Leave your current room first.')
 
     let code: string
@@ -412,6 +431,7 @@ export class LobbyService {
 
     const room: Room = {
       code,
+      visibility,
       seats: [newHumanSeat(0, guest)],
       spectators: new Set(),
       reservations: new Map(),
@@ -429,11 +449,12 @@ export class LobbyService {
     return updated
   }
 
-  #enterRoom(guest: Guest, code: string, role: 'player' | 'spectator'): LobbyAcknowledgement {
+  #enterRoom(guest: Guest, { code, role, publicOnly }: Extract<LobbyCommand, { type: 'room.enter' }>): LobbyAcknowledgement {
     const room = this.#rooms.get(code)
     if (!room) return rejected('not-found', 'This room is unavailable. Check the invite or ask the host for a new one.')
     if (guest.room && guest.room !== room) return rejected('already-in-room', 'Leave your current room first.')
     this.#expireDueSeats(room)
+    if (publicOnly && !projectPublicRoom(room)) return rejected('not-found', 'This room is no longer listed. If you have an invite, you can still use it.')
 
     if (findSeat(room, guest) || (role === 'spectator' && room.spectators.has(guest))) return updated
 
@@ -677,6 +698,7 @@ export class LobbyService {
     for (const guest of roomGuests(room)) {
       if (guest.connectionId) this.#sendSnapshot(guest.connectionId, projectRoom(room, guest))
     }
+    this.#onPublicRoomChange?.(room.code, projectPublicRoom(room))
     this.#scheduleBotTurn(room)
   }
 
@@ -711,6 +733,7 @@ export class LobbyService {
   #expireRoom(room: Room): void {
     clearTimeout(room.botTurn?.timer)
     this.#rooms.delete(room.code)
+    this.#onPublicRoomChange?.(room.code, undefined)
     for (const guest of roomGuests(room)) {
       guest.room = undefined
       if (guest.connectionId) this.#sendSnapshot(guest.connectionId, null)
